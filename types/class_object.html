@@ -34,10 +34,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d15c0087.js";
+            window.path_to_searchindex_js = "../searchindex-7503a718.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-31a31a08.js"></script>
+        <script src="../toc-9e7c5969.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -183,10 +183,12 @@ object as a superset of an object, as a class object contains a Zend object.</p>
 <tr><th><code>T</code> parameter</th><th><code>&amp;T</code> parameter</th><th><code>T</code> Return type</th><th><code>&amp;T</code> Return type</th><th>PHP representation</th></tr>
 </thead>
 <tbody>
-<tr><td>No</td><td><code>&amp;ZendClassObject&lt;T&gt;</code></td><td>Yes</td><td><code>&amp;mut ZendClassObject&lt;T&gt;</code></td><td>Zend object and a Rust struct.</td></tr>
+<tr><td>No</td><td><code>&amp;ZendClassObject&lt;T&gt;</code></td><td>Yes</td><td><code>&amp;ZendClassObject&lt;T&gt;</code></td><td>Zend object and a Rust struct.</td></tr>
 </tbody>
 </table>
 </div>
+<p>To get the Rust struct, use <code>try_borrow()</code> for shared access or
+<code>try_borrow_mut()</code> for exclusive access.</p>
 <h2 id="examples"><a class="header" href="#examples">Examples</a></h2>
 <h3 id="returning-a-reference-to-self"><a class="header" href="#returning-a-reference-to-self">Returning a reference to <code>self</code></a></h3>
 <pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
@@ -204,8 +206,8 @@ impl Example {
     // ext-php-rs treats the method as associated due to the `self_` argument.
     // The argument _must_ be called `self_`.
     pub fn builder_pattern(
-        self_: &amp;mut ZendClassObject&lt;Example&gt;,
-    ) -&gt; &amp;mut ZendClassObject&lt;Example&gt; {
+        self_: &amp;ZendClassObject&lt;Example&gt;,
+    ) -&gt; &amp;ZendClassObject&lt;Example&gt; {
         // do something with `self_`
         self_
     }

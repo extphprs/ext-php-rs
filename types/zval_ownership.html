@@ -34,10 +34,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d15c0087.js";
+            window.path_to_searchindex_js = "../searchindex-7503a718.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-31a31a08.js"></script>
+        <script src="../toc-9e7c5969.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -245,8 +245,8 @@ increment($x);
 <p>Both types are <code>#[repr(transparent)]</code> newtypes over <code>&amp;mut Zval</code> with zero
 runtime overhead. The difference is one constant on their <code>FromZvalMut</code>
 implementation: <code>PhpRef</code> sets <code>BY_REF = true</code>, <code>Separated</code> keeps the default
-<code>false</code>. The macro emits <code>Arg::of::&lt;T&gt;(name)</code>, which reads that constant, so a
-type alias of <code>PhpRef</code> is also passed by reference.</p>
+<code>false</code>. The macro reads that constant when it makes the argument, so PHP also
+passes a type alias of <code>PhpRef</code> by reference.</p>
 <p>The <code>Zval::array_mut()</code> method already implements PHP’s <code>SEPARATE_ARRAY()</code>
 semantics — it duplicates the underlying hashtable when the refcount is greater
 than 1. This is what makes <code>Separated</code> safe: the caller’s original value is

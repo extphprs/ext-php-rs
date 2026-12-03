@@ -34,10 +34,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d15c0087.js";
+            window.path_to_searchindex_js = "../searchindex-7503a718.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-31a31a08.js"></script>
+        <script src="../toc-9e7c5969.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -196,14 +196,17 @@ available cases.</p>
 <p>Methods basically follow the same rules as functions, so read about the
 [<code>php_function</code>] macro first. The primary difference between functions and
 methods is they are bounded by their class object.</p>
-<p>Both instance and static methods benefit from the same zero-allocation fast
-path as standalone functions. See the <a href="./function.html#performance">Performance</a>
+<p>Instance methods, static methods and constructors benefit from the same
+zero-allocation fast path as standalone functions. See the <a href="./function.html#performance">Performance</a>
 section for details.</p>
 <p>Class methods can take a <code>&amp;self</code> or <code>&amp;mut self</code> parameter. They cannot take a
 consuming <code>self</code> parameter. Static methods can omit this <code>self</code> parameter.</p>
-<p>To access the underlying Zend object, you can take a reference to a
-<code>ZendClassObject&lt;T&gt;</code> in place of the self parameter, where the parameter must
-be named <code>self_</code>. This can also be used to return a reference to <code>$this</code>.</p>
+<p>To access the Zend object, use <code>self_: &amp;ZendClassObject&lt;Self&gt;</code> in place of the
+self parameter. The parameter must have the name <code>self_</code>. Borrow the Rust value
+with <code>self_.try_borrow()</code> or <code>self_.try_borrow_mut()</code>. You can also return
+<code>self_</code> to return <code>$this</code>. A <code>&amp;mut ZendClassObject&lt;Self&gt;</code> parameter does not
+compile. Refer to <a href="./classes.html#access-to-the-rust-value">Access to the Rust Value</a>
+for the borrow rules.</p>
 <p>The rest of the options are passed as separate attributes:</p>
 <ul>
 <li><code>#[php(defaults(i = 5, b = "\"hello\""))]</code> - Sets the default value for parameter(s).
@@ -309,6 +312,13 @@ pattern in PHP.</p>
 <h3 id="constructors"><a class="header" href="#constructors">Constructors</a></h3>
 <p>By default, if a class does not have a constructor, it is not constructable from
 PHP. It can only be returned from a Rust function to PHP.</p>
+<p>With <code>#[php(no_constructor)]</code> on a struct that implements <code>Default</code>, the class
+declares no constructor instead, as a PHP class without one: <code>new</code>, on the class
+or on a PHP subclass, creates an object initialized with <code>Default::default()</code>,
+and <code>ReflectionClass::getConstructor()</code> returns <code>null</code>. An exception class
+extending <code>\Exception</code> inherits <code>Exception::__construct</code>. Under a Rust class that
+declares a constructor, the class keeps the one that throws, since the parent’s
+would run on an object of another type.</p>
 <p>Constructors are Rust methods which can take any amount of parameters and
 returns either <code>Self</code> or <code>Result&lt;Self, E&gt;</code>, where <code>E: Into&lt;PhpException&gt;</code>. When
 the error variant of <code>Result</code> is encountered, it is thrown as an exception and
@@ -417,7 +427,7 @@ impl Human {
         println!("My name is {} and I am {} years old. I live at {}.", self.name, self.age, self.address);
     }
 
-    pub fn get_raw_obj(self_: &amp;mut ZendClassObject&lt;Human&gt;) -&gt; &amp;mut ZendClassObject&lt;Human&gt; {
+    pub fn get_raw_obj(self_: &amp;ZendClassObject&lt;Human&gt;) -&gt; &amp;ZendClassObject&lt;Human&gt; {
         dbg!(self_)
     }
 

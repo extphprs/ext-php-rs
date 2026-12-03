@@ -34,10 +34,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d15c0087.js";
+            window.path_to_searchindex_js = "../searchindex-7503a718.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-31a31a08.js"></script>
+        <script src="../toc-9e7c5969.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -319,9 +319,11 @@ pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
 <p>A slice parameter <code>&amp;[T]</code> in last position is variadic, the equivalent of the PHP
 <code>...$args</code> syntax. <code>T</code> is any argument type: <code>&amp;[&amp;Zval]</code> receives the raw values,
 <code>&amp;[i64]</code> receives converted integers. If one of the values cannot be converted
-into <code>T</code>, the call throws a <code>TypeError</code>. A variadic parameter that is not the last
-parameter is a compile error. The slice must be spelled in the signature; a type
-alias that hides the slice is not detected.</p>
+into <code>T</code>, the call throws a <code>TypeError</code>. If one of the values is a class object
+whose Rust value is borrowed or not initialized, the call throws an <code>Error</code>, see
+<a href="./classes.html#class-arguments">Class Arguments</a>. A variadic parameter that is
+not the last parameter is a compile error. The slice must be spelled in the
+signature; a type alias that hides the slice is not detected.</p>
 <pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
 </span><span class="boring">extern crate ext_php_rs;
 </span>use ext_php_rs::{prelude::*, types::Zval};
@@ -343,7 +345,8 @@ pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
 arguments directly from the PHP call frame, matching how native C extensions
 parse parameters. This applies automatically — no configuration needed.</p>
 <p>The same fast path is used for class methods defined with <code>#[php_impl]</code>,
-including instance methods (<code>&amp;self</code>, <code>&amp;mut self</code>) and static methods.</p>
+including instance methods (<code>&amp;self</code>, <code>&amp;mut self</code>), static methods and
+constructors.</p>
 <pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
 </span><span class="boring">extern crate ext_php_rs;
 </span><span class="boring">use ext_php_rs::prelude::*;
@@ -358,6 +361,9 @@ pub fn also_fast(haystack: &amp;str, offset: i64) -&gt; i64 { offset }
 <span class="boring">fn main() {}</span></code></pre>
 <pre><code class="language-rust ignore">#[php_impl]
 impl MyClass {
+    // Fast path: constructors
+    pub fn __construct(n: i32) -&gt; Self { /* ... */ }
+
     // Fast path: static methods
     pub fn create(n: i32) -&gt; Self { /* ... */ }
 

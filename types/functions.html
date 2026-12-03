@@ -34,10 +34,10 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-d15c0087.js";
+            window.path_to_searchindex_js = "../searchindex-7503a718.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="../toc-31a31a08.js"></script>
+        <script src="../toc-9e7c5969.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -196,6 +196,36 @@ pub fn test_method() -&gt; () {
 }
 
 <span class="boring">fn main() {}</span></code></pre>
+<h2 id="untyped-and-union-parameter-types"><a class="header" href="#untyped-and-union-parameter-types">Untyped and union parameter types</a></h2>
+<p><code>#[php_function]</code> declares each parameter with the PHP type of its Rust type.
+A function built with <code>FunctionBuilder</code> can also declare a parameter without a
+type, as <code>function f($value)</code> does, with <code>Arg::untyped</code>, and a union of scalar
+types with <code>Arg::or</code>. A return type becomes a union with
+<code>FunctionBuilder::or_returns</code>. Reflection reports these types, and PHP’s
+inheritance checks compare a method’s overrides against them.</p>
+<pre><code class="language-rust ignore">use ext_php_rs::args::Arg;
+use ext_php_rs::builders::FunctionBuilder;
+use ext_php_rs::flags::DataType;
+
+// function check($value) {}
+let check = FunctionBuilder::new("check", check_handler).arg(Arg::untyped("value"));
+
+// function twice(int|float $value): int|float {}
+let twice = FunctionBuilder::new("twice", twice_handler)
+    .arg(Arg::new("value", DataType::Long).or(DataType::Double))
+    .returns(DataType::Long, false, false)
+    .or_returns(DataType::Double);</code></pre>
+<p>A union joins <code>bool</code>, <code>int</code>, <code>float</code>, <code>string</code>, <code>array</code>, <code>object</code> and <code>null</code>;
+any other type (a class, <code>iterable</code>, <code>resource</code>, <code>mixed</code>, …), a union on an
+untyped argument, or <code>or_returns</code> without <code>returns</code> fails <code>FunctionBuilder::build</code>
+with <code>Error::InvalidUnionType</code>. The handler’s type, <code>FunctionHandler</code>, is
+exported from <code>ext_php_rs::builders</code>.</p>
+<p>These types are what reflection and inheritance checks see. Release builds of
+PHP do not check an internal function’s arguments against them: the handler
+receives whatever the caller passed and must check it itself. Debug builds of
+PHP do check the return value against the declared return type and assert on a
+mismatch, so a handler declared <code>: int|float</code> must not return <code>null</code>, even on
+bad input.</p>
 
                     </main>
 

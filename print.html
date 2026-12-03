@@ -35,10 +35,10 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-d15c0087.js";
+            window.path_to_searchindex_js = "searchindex-7503a718.js";
         </script>
         <!-- Start loading toc.js asap -->
-        <script src="toc-31a31a08.js"></script>
+        <script src="toc-9e7c5969.js"></script>
     </head>
     <body>
     <div id="mdbook-help-container">
@@ -1748,10 +1748,12 @@ object as a superset of an object, as a class object contains a Zend object.</p>
 <tr><th><code>T</code> parameter</th><th><code>&amp;T</code> parameter</th><th><code>T</code> Return type</th><th><code>&amp;T</code> Return type</th><th>PHP representation</th></tr>
 </thead>
 <tbody>
-<tr><td>No</td><td><code>&amp;ZendClassObject&lt;T&gt;</code></td><td>Yes</td><td><code>&amp;mut ZendClassObject&lt;T&gt;</code></td><td>Zend object and a Rust struct.</td></tr>
+<tr><td>No</td><td><code>&amp;ZendClassObject&lt;T&gt;</code></td><td>Yes</td><td><code>&amp;ZendClassObject&lt;T&gt;</code></td><td>Zend object and a Rust struct.</td></tr>
 </tbody>
 </table>
 </div>
+<p>To get the Rust struct, use <code>try_borrow()</code> for shared access or
+<code>try_borrow_mut()</code> for exclusive access.</p>
 <h2 id="examples-1"><a class="header" href="#examples-1">Examples</a></h2>
 <h3 id="returning-a-reference-to-self"><a class="header" href="#returning-a-reference-to-self">Returning a reference to <code>self</code></a></h3>
 <pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
@@ -1769,8 +1771,8 @@ impl Example {
     // ext-php-rs treats the method as associated due to the `self_` argument.
     // The argument _must_ be called `self_`.
     pub fn builder_pattern(
-        self_: &amp;mut ZendClassObject&lt;Example&gt;,
-    ) -&gt; &amp;mut ZendClassObject&lt;Example&gt; {
+        self_: &amp;ZendClassObject&lt;Example&gt;,
+    ) -&gt; &amp;ZendClassObject&lt;Example&gt; {
         // do something with `self_`
         self_
     }
@@ -1973,6 +1975,36 @@ pub fn test_method() -&gt; () {
 }
 
 <span class="boring">fn main() {}</span></code></pre>
+<h2 id="untyped-and-union-parameter-types"><a class="header" href="#untyped-and-union-parameter-types">Untyped and union parameter types</a></h2>
+<p><code>#[php_function]</code> declares each parameter with the PHP type of its Rust type.
+A function built with <code>FunctionBuilder</code> can also declare a parameter without a
+type, as <code>function f($value)</code> does, with <code>Arg::untyped</code>, and a union of scalar
+types with <code>Arg::or</code>. A return type becomes a union with
+<code>FunctionBuilder::or_returns</code>. Reflection reports these types, and PHP’s
+inheritance checks compare a method’s overrides against them.</p>
+<pre><code class="language-rust ignore">use ext_php_rs::args::Arg;
+use ext_php_rs::builders::FunctionBuilder;
+use ext_php_rs::flags::DataType;
+
+// function check($value) {}
+let check = FunctionBuilder::new("check", check_handler).arg(Arg::untyped("value"));
+
+// function twice(int|float $value): int|float {}
+let twice = FunctionBuilder::new("twice", twice_handler)
+    .arg(Arg::new("value", DataType::Long).or(DataType::Double))
+    .returns(DataType::Long, false, false)
+    .or_returns(DataType::Double);</code></pre>
+<p>A union joins <code>bool</code>, <code>int</code>, <code>float</code>, <code>string</code>, <code>array</code>, <code>object</code> and <code>null</code>;
+any other type (a class, <code>iterable</code>, <code>resource</code>, <code>mixed</code>, …), a union on an
+untyped argument, or <code>or_returns</code> without <code>returns</code> fails <code>FunctionBuilder::build</code>
+with <code>Error::InvalidUnionType</code>. The handler’s type, <code>FunctionHandler</code>, is
+exported from <code>ext_php_rs::builders</code>.</p>
+<p>These types are what reflection and inheritance checks see. Release builds of
+PHP do not check an internal function’s arguments against them: the handler
+receives whatever the caller passed and must check it itself. Debug builds of
+PHP do check the return value against the declared return type and assert on a
+mismatch, so a handler declared <code>: int|float</code> must not return <code>null</code>, even on
+bad input.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="zval-ownership-separated--phpref"><a class="header" href="#zval-ownership-separated--phpref">Zval Ownership: <code>Separated</code> &amp; <code>PhpRef</code></a></h1>
 <p>In PHP, there is a distinction between passing a value normally (<code>$x</code>) and
@@ -2046,8 +2078,8 @@ increment($x);
 <p>Both types are <code>#[repr(transparent)]</code> newtypes over <code>&amp;mut Zval</code> with zero
 runtime overhead. The difference is one constant on their <code>FromZvalMut</code>
 implementation: <code>PhpRef</code> sets <code>BY_REF = true</code>, <code>Separated</code> keeps the default
-<code>false</code>. The macro emits <code>Arg::of::&lt;T&gt;(name)</code>, which reads that constant, so a
-type alias of <code>PhpRef</code> is also passed by reference.</p>
+<code>false</code>. The macro reads that constant when it makes the argument, so PHP also
+passes a type alias of <code>PhpRef</code> by reference.</p>
 <p>The <code>Zval::array_mut()</code> method already implements PHP’s <code>SEPARATE_ARRAY()</code>
 semantics — it duplicates the underlying hashtable when the refcount is greater
 than 1. This is what makes <code>Separated</code> safe: the caller’s original value is
@@ -2310,9 +2342,11 @@ pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
 <p>A slice parameter <code>&amp;[T]</code> in last position is variadic, the equivalent of the PHP
 <code>...$args</code> syntax. <code>T</code> is any argument type: <code>&amp;[&amp;Zval]</code> receives the raw values,
 <code>&amp;[i64]</code> receives converted integers. If one of the values cannot be converted
-into <code>T</code>, the call throws a <code>TypeError</code>. A variadic parameter that is not the last
-parameter is a compile error. The slice must be spelled in the signature; a type
-alias that hides the slice is not detected.</p>
+into <code>T</code>, the call throws a <code>TypeError</code>. If one of the values is a class object
+whose Rust value is borrowed or not initialized, the call throws an <code>Error</code>, see
+<a href="#class-arguments">Class Arguments</a>. A variadic parameter that is
+not the last parameter is a compile error. The slice must be spelled in the
+signature; a type alias that hides the slice is not detected.</p>
 <pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
 </span><span class="boring">extern crate ext_php_rs;
 </span>use ext_php_rs::{prelude::*, types::Zval};
@@ -2334,7 +2368,8 @@ pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
 arguments directly from the PHP call frame, matching how native C extensions
 parse parameters. This applies automatically — no configuration needed.</p>
 <p>The same fast path is used for class methods defined with <code>#[php_impl]</code>,
-including instance methods (<code>&amp;self</code>, <code>&amp;mut self</code>) and static methods.</p>
+including instance methods (<code>&amp;self</code>, <code>&amp;mut self</code>), static methods and
+constructors.</p>
 <pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
 </span><span class="boring">extern crate ext_php_rs;
 </span><span class="boring">use ext_php_rs::prelude::*;
@@ -2349,6 +2384,9 @@ pub fn also_fast(haystack: &amp;str, offset: i64) -&gt; i64 { offset }
 <span class="boring">fn main() {}</span></code></pre>
 <pre><code class="language-rust ignore">#[php_impl]
 impl MyClass {
+    // Fast path: constructors
+    pub fn __construct(n: i32) -&gt; Self { /* ... */ }
+
     // Fast path: static methods
     pub fn create(n: i32) -&gt; Self { /* ... */ }
 
@@ -2730,6 +2768,9 @@ Useful for namespacing classes.</li>
 readonly class are implicitly readonly.</li>
 <li><code>flags</code> - Sets class flags using <code>ClassFlags</code>, e.g.
 <code>#[php(flags = ClassFlags::Final)]</code> for a final class.</li>
+<li><code>no_constructor</code> - A class without a constructor declares none, rather than one
+that throws: <code>new</code> creates an object initialized with <code>Default::default()</code>. The
+struct must implement <code>Default</code>. See <a href="#constructors">Constructors</a>.</li>
 <li><code>#[php(extends(...))]</code> - Sets the parent class of the class. Can only be used once.
 Two forms are supported:
 <ul>
@@ -2786,6 +2827,268 @@ the notice “Indirect modification of overloaded property”, as for <code>__ge
 </ul>
 <p>If a PHP subclass declares the property again with hooks, PHP uses the Rust
 getter and setter, not the hooks.</p>
+<h3 id="typed-properties"><a class="header" href="#typed-properties">Typed properties</a></h3>
+<p>A property PHP stores itself, rather than in the Rust struct, can be declared
+with a type, as <code>protected int $count = 0;</code> declares one in PHP. Add it with
+<code>ClassBuilder::typed_property</code> from the class’s <code>modifier</code> function: the engine
+enforces the type on every write (coercing in weak mode), reflection reports it,
+and without a default the property starts uninitialized. PHP subclasses read and
+write it like any declared property.</p>
+<pre><code class="language-rust ignore">use ext_php_rs::builders::{ClassBuilder, ClassProperty};
+use ext_php_rs::flags::{DataType, PropertyFlags};
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::Zval;
+
+#[php_class]
+#[php(modifier = counter_properties)]
+pub struct Counter;
+
+fn counter_properties(builder: ClassBuilder) -&gt; ClassBuilder {
+    builder.typed_property(ClassProperty {
+        name: "count".into(),
+        flags: PropertyFlags::Protected,
+        default: Some(Box::new(|| {
+            let mut zero = Zval::new();
+            zero.set_long(0);
+            Ok(zero)
+        })),
+        docs: &amp;[],
+        ty: Some(DataType::Long),
+        nullable: false,
+        readonly: false,
+        default_stub: Some("0".into()),
+    })
+}</code></pre>
+<p>A property type is <code>bool</code>, <code>int</code>, <code>float</code>, <code>string</code>, <code>array</code>, <code>object</code>, <code>mixed</code>
+or a class, nullable or not; <code>iterable</code>, <code>resource</code>, <code>callable</code> and the other
+<code>DataType</code>s are refused. A default must be a value of the type (an <code>int</code>
+default of a <code>float</code> property becomes a float). Readonly typed properties, and
+typed properties of a readonly class, are not supported yet. Registration fails
+with <code>Error::InvalidPropertyType</code> otherwise.</p>
+<p><code>ClassBuilder::property</code> declares a property without a type; its <code>ty</code> only
+shapes the generated stubs.</p>
+<h2 id="access-to-the-rust-value"><a class="header" href="#access-to-the-rust-value">Access to the Rust Value</a></h2>
+<p>The object keeps its Rust value in a borrow cell. Each method borrows the value
+until the method returns:</p>
+<ul>
+<li>A <code>&amp;self</code> method borrows the value as shared. Other <code>&amp;self</code> methods and
+property reads can use the value at the same time.</li>
+<li>A <code>&amp;mut self</code> method borrows the value as exclusive. No other method and no
+other property access can use the value at the same time.</li>
+</ul>
+<p>A method can call PHP code, for example a callback. That PHP code can call a
+method on the same object. If the second call conflicts with the borrow, PHP
+throws an <code>Error</code>:</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>Conflict</th><th><code>Error</code> message</th></tr>
+</thead>
+<tbody>
+<tr><td>A <code>&amp;self</code> method or a property read while a <code>&amp;mut self</code> method runs</td><td><code>Cannot use object of class Foo while one of its methods modifies it</code></td></tr>
+<tr><td>A <code>&amp;mut self</code> method or a property write while a different method runs</td><td><code>Cannot modify object of class Foo while it is in use</code></td></tr>
+<tr><td>The object has no Rust value, for example a subclass that does not call <code>parent::__construct()</code></td><td><code>Object of class Foo is not initialized</code></td></tr>
+</tbody>
+</table>
+</div>
+<h3 id="class-arguments"><a class="header" href="#class-arguments">Class Arguments</a></h3>
+<p>A parameter of a <code>#[php_class]</code> type borrows the Rust value of the object:</p>
+<ul>
+<li><code>&amp;Foo</code> gives shared access to the value.</li>
+<li><code>&amp;mut Foo</code> gives exclusive access to the value.</li>
+<li><code>Option&lt;&amp;Foo&gt;</code> and <code>Option&lt;&amp;mut Foo&gt;</code> also accept <code>null</code>.</li>
+</ul>
+<p>The borrow starts before the function body and stops when the function returns.
+The rules of <a href="#access-to-the-rust-value">Access to the Rust Value</a> apply during
+the call. If two parameters, or the object of the method and a parameter, get
+the same object and the borrows conflict, PHP throws an <code>Error</code>.</p>
+<p>The borrow guards <code>ClassRef&lt;Foo&gt;</code> and <code>ClassRefMut&lt;Foo&gt;</code> are also parameter
+types. A variadic parameter must use them, for example <code>&amp;[ClassRef&lt;Foo&gt;]</code>. The
+value parameter of a property setter accepts the same types.</p>
+<p>Only a <code>#[php_class]</code> type can be a class parameter. The PHP objects of a
+<code>#[php_enum]</code> type hold no Rust value, so a <code>&amp;Suit</code> parameter does not compile.
+Take the enum by value, for example <code>suit: Suit</code>.</p>
+<p>A PHP fatal error during the call stops the function without the release of the
+borrow. The object stays borrowed until the end of the request.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
+</span><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::prelude::*;
+
+#[php_class]
+pub struct Counter {
+    count: i64,
+}
+
+#[php_function]
+pub fn add_to(target: &amp;mut Counter, source: &amp;Counter) -&gt; i64 {
+    target.count += source.count;
+    target.count
+}
+
+#[php_module]
+pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
+    module.class::&lt;Counter&gt;().function(wrap_function!(add_to))
+}
+<span class="boring">fn main() {}</span></code></pre>
+<h3 id="class-objects-in-a-zval"><a class="header" href="#class-objects-in-a-zval">Class Objects in a <code>Zval</code></a></h3>
+<p><code>Zval::extract::&lt;ClassRef&lt;Foo&gt;&gt;()</code> gives <code>None</code> if the value is not a <code>Foo</code>.
+It also gives <code>None</code> if a method of the object borrows the Rust value. To know
+the cause, use <code>Zval::try_extract</code>:</p>
+<ul>
+<li><code>Error::ZvalConversion</code> tells that the value is not a <code>Foo</code>.</li>
+<li><code>Error::Borrow</code> tells that the borrow conflicts with a method of the object.</li>
+</ul>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
+</span><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::{error::Error, prelude::*, types::Zval};
+
+#[php_class]
+pub struct Counter {
+    count: i64,
+}
+
+#[php_function]
+pub fn count_of(value: &amp;Zval) -&gt; PhpResult&lt;Option&lt;i64&gt;&gt; {
+    match value.try_extract::&lt;ClassRef&lt;Counter&gt;&gt;() {
+        Ok(counter) =&gt; Ok(Some(counter.count)),
+        Err(Error::ZvalConversion(_)) =&gt; Ok(None),
+        Err(err) =&gt; Err(err.into()),
+    }
+}
+
+#[php_module]
+pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
+    module.class::&lt;Counter&gt;().function(wrap_function!(count_of))
+}
+<span class="boring">fn main() {}</span></code></pre>
+<h3 id="call-php-code-from-a-method"><a class="header" href="#call-php-code-from-a-method">Call PHP Code from a Method</a></h3>
+<p>A <code>&amp;mut self</code> method keeps the exclusive borrow until it returns. If a PHP
+callback of the method calls a method on the same object, the callback gets an
+<code>Error</code>. To let the callback use the object, use <code>self_: &amp;ZendClassObject&lt;Self&gt;</code>
+in place of <code>&amp;mut self</code>. Then borrow the value only when it is necessary:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
+</span><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::{
+    prelude::*,
+    types::{ZendClassObject, Zval},
+};
+
+#[php_class]
+pub struct EventEmitter {
+    listeners: Vec&lt;Zval&gt;,
+}
+
+#[php_impl]
+impl EventEmitter {
+    pub fn __construct() -&gt; Self {
+        Self {
+            listeners: Vec::new(),
+        }
+    }
+
+    pub fn on(&amp;mut self, listener: &amp;Zval) {
+        self.listeners.push(listener.shallow_clone());
+    }
+
+    pub fn emit(self_: &amp;ZendClassObject&lt;Self&gt;) -&gt; PhpResult&lt;()&gt; {
+        let listeners: Vec&lt;Zval&gt; = self_
+            .try_borrow()?
+            .listeners
+            .iter()
+            .map(Zval::shallow_clone)
+            .collect();
+        for listener in &amp;listeners {
+            listener.try_call(vec![])?;
+        }
+        Ok(())
+    }
+}
+
+#[php_module]
+pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
+    module.class::&lt;EventEmitter&gt;()
+}
+<span class="boring">fn main() {}</span></code></pre>
+<p>The guard of <code>try_borrow()</code> stops at the end of the <code>let</code> statement. Thus a
+listener can call <code>$emitter-&gt;on()</code> during <code>emit()</code>.</p>
+<h2 id="php-values-in-rust-fields"><a class="header" href="#php-values-in-rust-fields">PHP Values in Rust Fields</a></h2>
+<p>A field can keep a PHP value, for example a callback. Two objects that refer to
+each other make a cycle. The PHP cycle collector finds and frees each cycle that
+no other value refers to. The collector must know the values that each object
+keeps.</p>
+<p><code>#[php_class]</code> gives the collector the value of each field that has one of
+these types:</p>
+<ul>
+<li><code>Zval</code>.</li>
+<li><code>ZBox&lt;ZendObject&gt;</code> and <code>ZBox&lt;ZendClassObject&lt;T&gt;&gt;</code>.</li>
+<li><code>ZendCallable</code> when it owns its value.</li>
+<li><code>Option</code>, <code>Box</code>, <code>Vec</code> and arrays of these types, and the values of a
+<code>HashMap</code> or a <code>BTreeMap</code> of these types.</li>
+</ul>
+<p>You do not write code for these fields. In this example, the collector frees the
+emitter and the closure after <code>unset($emitter)</code>:</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
+</span><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::{prelude::*, types::Zval};
+
+#[php_class]
+pub struct EventEmitter {
+    listeners: Vec&lt;Zval&gt;,
+}
+
+#[php_impl]
+impl EventEmitter {
+    pub fn __construct() -&gt; Self {
+        Self {
+            listeners: Vec::new(),
+        }
+    }
+
+    pub fn on(&amp;mut self, listener: &amp;Zval) {
+        self.listeners.push(listener.shallow_clone());
+    }
+}
+
+#[php_module]
+pub fn get_module(module: ModuleBuilder) -&gt; ModuleBuilder {
+    module.class::&lt;EventEmitter&gt;()
+}
+<span class="boring">fn main() {}</span></code></pre>
+<pre><code class="language-php">$emitter = new EventEmitter();
+$emitter-&gt;on(fn() =&gt; $emitter);
+unset($emitter);
+gc_collect_cycles();
+</code></pre>
+<p>While a <code>&amp;mut self</code> method runs, the collector does not read the Rust fields
+of the object. The collector then counts the values of these fields as used
+from outside the cycle. A later collection frees the cycle.</p>
+<p>The collector does not see the values in other types, for example
+<code>ZBox&lt;ZendHashTable&gt;</code>, <code>Rc</code>, <code>Arc</code>, <code>RefCell</code> and Rust closures. A cycle through
+these fields stays in memory until the end of the request. To let the collector
+see a PHP array, keep the array in a <code>Zval</code>.</p>
+<p>For a field of your own type, implement the unsafe trait <code>GcTrace</code> for the type.
+The implementation must give only the PHP values that the type owns, and each
+value one time. If it gives a value two times, the collector can free a value
+that is in use. Do not give the values in a <code>RefCell</code>, a <code>Cell</code> or a <code>Mutex</code>.
+A shared borrow does not stop a change of these values.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::{
+    gc::{GcRoots, GcTrace},
+    types::Zval,
+};
+
+pub struct Listener {
+    name: String,
+    callback: Zval,
+}
+
+unsafe impl GcTrace for Listener {
+    unsafe fn gc_trace(&amp;self, roots: &amp;mut GcRoots) {
+        // SAFETY: `callback` is the only PHP value of `Listener`.
+        unsafe { self.callback.gc_trace(roots) };
+    }
+}
+<span class="boring">fn main() {}</span></code></pre>
 <h2 id="restrictions"><a class="header" href="#restrictions">Restrictions</a></h2>
 <h3 id="no-lifetime-parameters"><a class="header" href="#no-lifetime-parameters">No lifetime parameters</a></h3>
 <p>Rust lifetimes are used by the Rust compiler to reason about a program’s memory safety.
@@ -3251,11 +3554,22 @@ $copy = clone $style;
 $copy-&gt;fontSize = 16.0;
 echo $style-&gt;fontSize;  // 12.0 — original is unchanged
 </code></pre>
-<p>Structs that do not implement <code>Clone</code> throw an error when cloned:</p>
+<p>The clone of a PHP subclass has the class of the subclass. PHP copies the
+properties of the subclass and calls its <code>__clone</code> method.</p>
+<p>A class whose struct does not implement <code>Clone</code> has no clone handler, like the
+uncloneable classes of PHP. <code>clone</code> throws an <code>Error</code> that names the class of
+the object, and <code>ReflectionClass::isCloneable()</code> returns <code>false</code>:</p>
 <pre><code class="language-php">// If MyClass does not implement Clone:
 $obj = new MyClass();
 $copy = clone $obj; // Error: Trying to clone an uncloneable object of class MyClass
 </code></pre>
+<p>A <code>clone</code> of an object that one of its methods modifies at that time throws an
+<code>Error</code>. A <code>clone</code> of an object that has no Rust value, for example a PHP
+subclass that did not call the parent constructor, also throws an <code>Error</code>.
+When a clone fails, PHP does not call <code>__destruct</code> on the failed copy.</p>
+<p>A <code>__clone</code> method does not make a class cloneable. If the struct does not
+implement <code>Clone</code>, <code>clone</code> throws, but <code>ReflectionClass::isCloneable()</code>
+returns <code>true</code> because PHP sees the <code>__clone</code> method.</p>
 <h2 id="implementing-iterator"><a class="header" href="#implementing-iterator">Implementing Iterator</a></h2>
 <p>To make a Rust class usable with PHP’s <code>foreach</code> loop, implement the
 <a href="https://www.php.net/manual/en/class.iterator.php"><code>Iterator</code></a> interface.
@@ -3427,14 +3741,17 @@ available cases.</p>
 <p>Methods basically follow the same rules as functions, so read about the
 [<code>php_function</code>] macro first. The primary difference between functions and
 methods is they are bounded by their class object.</p>
-<p>Both instance and static methods benefit from the same zero-allocation fast
-path as standalone functions. See the <a href="#performance">Performance</a>
+<p>Instance methods, static methods and constructors benefit from the same
+zero-allocation fast path as standalone functions. See the <a href="#performance">Performance</a>
 section for details.</p>
 <p>Class methods can take a <code>&amp;self</code> or <code>&amp;mut self</code> parameter. They cannot take a
 consuming <code>self</code> parameter. Static methods can omit this <code>self</code> parameter.</p>
-<p>To access the underlying Zend object, you can take a reference to a
-<code>ZendClassObject&lt;T&gt;</code> in place of the self parameter, where the parameter must
-be named <code>self_</code>. This can also be used to return a reference to <code>$this</code>.</p>
+<p>To access the Zend object, use <code>self_: &amp;ZendClassObject&lt;Self&gt;</code> in place of the
+self parameter. The parameter must have the name <code>self_</code>. Borrow the Rust value
+with <code>self_.try_borrow()</code> or <code>self_.try_borrow_mut()</code>. You can also return
+<code>self_</code> to return <code>$this</code>. A <code>&amp;mut ZendClassObject&lt;Self&gt;</code> parameter does not
+compile. Refer to <a href="#access-to-the-rust-value">Access to the Rust Value</a>
+for the borrow rules.</p>
 <p>The rest of the options are passed as separate attributes:</p>
 <ul>
 <li><code>#[php(defaults(i = 5, b = "\"hello\""))]</code> - Sets the default value for parameter(s).
@@ -3540,6 +3857,13 @@ pattern in PHP.</p>
 <h3 id="constructors"><a class="header" href="#constructors">Constructors</a></h3>
 <p>By default, if a class does not have a constructor, it is not constructable from
 PHP. It can only be returned from a Rust function to PHP.</p>
+<p>With <code>#[php(no_constructor)]</code> on a struct that implements <code>Default</code>, the class
+declares no constructor instead, as a PHP class without one: <code>new</code>, on the class
+or on a PHP subclass, creates an object initialized with <code>Default::default()</code>,
+and <code>ReflectionClass::getConstructor()</code> returns <code>null</code>. An exception class
+extending <code>\Exception</code> inherits <code>Exception::__construct</code>. Under a Rust class that
+declares a constructor, the class keeps the one that throws, since the parent’s
+would run on an object of another type.</p>
 <p>Constructors are Rust methods which can take any amount of parameters and
 returns either <code>Self</code> or <code>Result&lt;Self, E&gt;</code>, where <code>E: Into&lt;PhpException&gt;</code>. When
 the error variant of <code>Result</code> is encountered, it is thrown as an exception and
@@ -3648,7 +3972,7 @@ impl Human {
         println!("My name is {} and I am {} years old. I live at {}.", self.name, self.age, self.address);
     }
 
-    pub fn get_raw_obj(self_: &amp;mut ZendClassObject&lt;Human&gt;) -&gt; &amp;mut ZendClassObject&lt;Human&gt; {
+    pub fn get_raw_obj(self_: &amp;ZendClassObject&lt;Human&gt;) -&gt; &amp;ZendClassObject&lt;Human&gt; {
         dbg!(self_)
     }
 
@@ -6146,6 +6470,133 @@ Pay attention to the PHP version
 
 <h2 id="contributing"><a class="header" href="#contributing">Contributing</a></h2>
 <p>If you think that a binding should be added to the allowed bindings, please open an issue or a pull request on the <a href="https://github.com/extphprs/ext-php-rs">GitHub repository</a> so that everyone can benefit from it.</p>
+<div style="break-before: page; page-break-before: always;"></div>
+<h1 id="migrating-to-v017"><a class="header" href="#migrating-to-v017">Migrating to <code>v0.17</code></a></h1>
+<h2 id="borrowed-access-to-the-rust-value-of-a-class"><a class="header" href="#borrowed-access-to-the-rust-value-of-a-class">Borrowed Access to the Rust Value of a Class</a></h2>
+<p>In v0.17, the Rust value of a <code>#[php_class]</code> object is in a borrow cell. A PHP call
+from a method cannot get a second mutable reference to the same value. The
+cycle collector does not read the value while a <code>&amp;mut self</code> method changes it.
+Refer to <a href="#access-to-the-rust-value">Access to the Rust Value</a>
+for the borrow rules.</p>
+<h3 id="class-parameters"><a class="header" href="#class-parameters">Class Parameters</a></h3>
+<p><code>&amp;T</code>, <code>&amp;mut T</code>, <code>Option&lt;&amp;T&gt;</code> and <code>Option&lt;&amp;mut T&gt;</code> parameters of a class type
+keep their syntax. In v0.17, the generated function borrows the Rust value for
+the whole call. If two parameters, or the object of the method and a
+parameter, get the same object and the borrows conflict, PHP throws an <code>Error</code>.
+In v0.16, this call gave undefined behavior. v0.16 did not accept
+<code>Option&lt;&amp;mut T&gt;</code>, v0.17 accepts it.</p>
+<p>The borrow guards <code>ClassRef&lt;T&gt;</code> and <code>ClassRefMut&lt;T&gt;</code> are also parameter types.
+A variadic parameter of a class type must use them, for example
+<code>&amp;[ClassRef&lt;T&gt;]</code>. The prelude contains the two guards.</p>
+<p>A class parameter type must implement the new trait <code>PhpClass</code>. The
+<code>#[php_class]</code> macro and <code>class_derives!</code> implement it. If you implement
+<code>RegisteredClass</code> by hand without <code>class_derives!</code>, add <code>impl PhpClass for T {}</code>.</p>
+<h3 id="references-from-a-guard"><a class="header" href="#references-from-a-guard">References from a Guard</a></h3>
+<p>You can use a reference from a <code>ClassRef&lt;T&gt;</code> guard only before Rust drops the
+guard. Keep the guards while you use the references.</p>
+<h4 id="before-v016"><a class="header" href="#before-v016">Before (v0.16)</a></h4>
+<pre><code class="language-rust ignore">let names: Vec&lt;&amp;str&gt; = values
+    .iter()
+    .filter_map(|value| value.extract::&lt;&amp;Person&gt;())
+    .map(|person| person.name.as_str())
+    .collect();</code></pre>
+<h4 id="after-v017"><a class="header" href="#after-v017">After (v0.17)</a></h4>
+<pre><code class="language-rust ignore">let people: Vec&lt;ClassRef&lt;Person&gt;&gt; = values
+    .iter()
+    .filter_map(|value| value.extract::&lt;ClassRef&lt;Person&gt;&gt;())
+    .collect();
+let names: Vec&lt;&amp;str&gt; = people.iter().map(|person| person.name.as_str()).collect();</code></pre>
+<h3 id="class-objects-in-a-zval-1"><a class="header" href="#class-objects-in-a-zval-1">Class Objects in a <code>Zval</code></a></h3>
+<p><code>Zval::extract::&lt;ClassRef&lt;T&gt;&gt;()</code> gives <code>None</code> if the value is not a <code>T</code>. It also
+gives <code>None</code> if a method of the object borrows the Rust value. If your code uses
+<code>extract</code> to find the class of a value, use <code>Zval::try_extract</code>. Refer to
+<a href="#class-objects-in-a-zval">Class Objects in a <code>Zval</code></a>.</p>
+<h4 id="before-v016-1"><a class="header" href="#before-v016-1">Before (v0.16)</a></h4>
+<pre><code class="language-rust ignore">if let Some(column) = value.extract::&lt;&amp;Column&gt;() {
+    return Ok(column.len());
+}</code></pre>
+<h4 id="after-v017-1"><a class="header" href="#after-v017-1">After (v0.17)</a></h4>
+<pre><code class="language-rust ignore">match value.try_extract::&lt;ClassRef&lt;Column&gt;&gt;() {
+    Ok(column) =&gt; return Ok(column.len()),
+    Err(Error::ZvalConversion(_)) =&gt; {}
+    Err(err) =&gt; return Err(err.into()),
+}</code></pre>
+<h3 id="self_-parameters"><a class="header" href="#self_-parameters"><code>self_</code> Parameters</a></h3>
+<p>A <code>self_: &amp;mut ZendClassObject&lt;Self&gt;</code> parameter does not compile. Use
+<code>self_: &amp;ZendClassObject&lt;Self&gt;</code> and borrow the Rust value.</p>
+<h4 id="before-v016-2"><a class="header" href="#before-v016-2">Before (v0.16)</a></h4>
+<pre><code class="language-rust ignore">pub fn rename(self_: &amp;mut ZendClassObject&lt;Self&gt;, name: String) -&gt; &amp;mut ZendClassObject&lt;Self&gt; {
+    self_.name = name;
+    self_
+}</code></pre>
+<h4 id="after-v017-2"><a class="header" href="#after-v017-2">After (v0.17)</a></h4>
+<pre><code class="language-rust ignore">pub fn rename(self_: &amp;ZendClassObject&lt;Self&gt;, name: String) -&gt; PhpResult&lt;&amp;ZendClassObject&lt;Self&gt;&gt; {
+    self_.try_borrow_mut()?.name = name;
+    Ok(self_)
+}</code></pre>
+<h3 id="zendclassobject-and-related-api"><a class="header" href="#zendclassobject-and-related-api"><code>ZendClassObject</code> and Related API</a></h3>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>v0.16</th><th>v0.17</th></tr>
+</thead>
+<tbody>
+<tr><td><code>obj.obj</code>, the public field</td><td><code>obj.try_borrow()</code> and <code>obj.try_borrow_mut()</code></td></tr>
+<tr><td><code>Deref</code> and <code>DerefMut</code> to <code>T</code></td><td><code>obj.try_borrow()</code> and <code>obj.try_borrow_mut()</code></td></tr>
+<tr><td><code>ZendClassObject::from_zend_obj_mut</code></td><td><code>ZendClassObject::from_zend_obj</code></td></tr>
+<tr><td><code>initialize(&amp;mut self, T) -&gt; Option&lt;T&gt;</code></td><td><code>initialize(&amp;self, T) -&gt; Result&lt;Option&lt;T&gt;, BorrowError&gt;</code></td></tr>
+<tr><td><code>unsafe fn ZendClassObject::new_uninit</code></td><td><code>fn ZendClassObject::new_uninit</code></td></tr>
+<tr><td><code>IntoZval for &amp;mut ZendClassObject&lt;T&gt;</code></td><td><code>IntoZval for &amp;ZendClassObject&lt;T&gt;</code></td></tr>
+<tr><td><code>ExecuteData::parser_method</code> and <code>ExecuteData::get_object</code> give <code>Option&lt;&amp;mut ZendClassObject&lt;T&gt;&gt;</code></td><td>They give <code>Option&lt;&amp;ZendClassObject&lt;T&gt;&gt;</code>. <code>get_object</code> takes <code>&amp;self</code>.</td></tr>
+<tr><td><code>FromZval for &amp;T</code> and <code>FromZvalMut for &amp;mut T</code> from <code>class_derives!</code> and <code>#[php_interface]</code></td><td><code>FromZval for ClassRef&lt;T&gt;</code> and <code>FromZval for ClassRefMut&lt;T&gt;</code></td></tr>
+<tr><td><code>PhpClosure::invoke&lt;'a&gt;(&amp;'a mut self, parser: ArgParser&lt;'a, '_&gt;, ret: &amp;mut Zval)</code></td><td><code>PhpClosure::invoke(&amp;mut self, parser: ArgParser&lt;'_, '_&gt;, ret: &amp;mut Zval)</code></td></tr>
+<tr><td><code>Arg::try_variadic_vals</code> gives <code>Option&lt;Vec&lt;T&gt;&gt;</code></td><td>It gives <code>Result&lt;Vec&lt;T&gt;&gt;</code> with the error of the first value that does not convert</td></tr>
+</tbody>
+</table>
+</div>
+<p>A conflict gives a <code>BorrowError</code>. PHP gets the conflict as an <code>Error</code>. The new
+variant <code>Error::Borrow</code> holds a <code>BorrowError</code> that a conversion gives.</p>
+<h3 id="calls-that-throw-an-error-in-v017"><a class="header" href="#calls-that-throw-an-error-in-v017">Calls That Throw an <code>Error</code> in v0.17</a></h3>
+<p>In v0.16, these calls gave undefined behavior or a panic. In v0.17, PHP throws
+an <code>Error</code>:</p>
+<ul>
+<li>A callback calls a <code>&amp;mut self</code> method on an object while a different method
+of the object runs.</li>
+<li>A callback calls a <code>&amp;self</code> method or reads a property while a <code>&amp;mut self</code>
+method of the object runs.</li>
+<li>A destructor reads a property of an object while a setter of the object runs.</li>
+<li>A Rust closure from <code>Closure::wrap</code> calls the same closure again through PHP.</li>
+<li>A method runs on an object that has no Rust value, for example a subclass
+that does not call <code>parent::__construct()</code>. The message is
+<code>Object of class Foo is not initialized</code>.</li>
+<li>Two class parameters, or the object of the method and a class parameter, get
+the same object and the borrows conflict.</li>
+</ul>
+<p>To let a callback use the object, use the pattern of
+<a href="#call-php-code-from-a-method">Call PHP Code from a Method</a>.</p>
+<p><code>Clone</code> for <code>ZBox&lt;ZendClassObject&lt;T&gt;&gt;</code> panics while a <code>&amp;mut self</code> method of the
+object runs. A Rust <code>Drop</code> that calls PHP code on <code>$this</code> sees an object without
+a Rust value.</p>
+<h3 id="cloning-1"><a class="header" href="#cloning-1">Cloning</a></h3>
+<p>A class whose struct does not implement <code>Clone</code> has no clone handler, like the
+uncloneable classes of PHP.</p>
+<div class="table-wrapper">
+<table>
+<thead>
+<tr><th>v0.16</th><th>v0.17</th></tr>
+</thead>
+<tbody>
+<tr><td><code>ReflectionClass::isCloneable()</code> returns <code>true</code> for all classes</td><td>It returns <code>false</code> when the struct does not implement <code>Clone</code></td></tr>
+<tr><td>A failed clone calls <code>__destruct</code> on an object without a Rust value</td><td>PHP does not call <code>__destruct</code> on the failed copy</td></tr>
+<tr><td>The clone of an object without a Rust value throws <code>Trying to clone an uncloneable object of class Foo</code></td><td>It throws <code>Object of class Foo is not initialized</code></td></tr>
+</tbody>
+</table>
+</div>
+<p><code>RegisteredClass::clone_fn() -&gt; Option&lt;fn(&amp;Self) -&gt; Self&gt;</code> replaces
+<code>RegisteredClass::clone_obj(&amp;self) -&gt; Option&lt;Self&gt;</code>. The <code>#[php_class]</code> macro
+generates it. If you implement <code>RegisteredClass</code> by hand for a type that
+implements <code>Clone</code>, return <code>Some(Self::clone)</code> from <code>clone_fn()</code>. An
+implementation of <code>clone_obj</code> does not compile.</p>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="migrating-to-v016"><a class="header" href="#migrating-to-v016">Migrating to <code>v0.16</code></a></h1>
 <h2 id="zvalset_resource-requires-an-unsafe-block"><a class="header" href="#zvalset_resource-requires-an-unsafe-block"><code>Zval::set_resource</code> Requires an Unsafe Block</a></h2>
