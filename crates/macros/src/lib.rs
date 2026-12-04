@@ -932,6 +932,8 @@ extern crate proc_macro;
 ///
 /// - `find_php()` - Locates the PHP executable (respects the `PHP` env var)
 /// - `PHPInfo::get()` - Runs `php -i` and parses the output
+/// - `PHPBuild::from_headers()` - Reads the PHP API version, ZTS and debug mode
+///   from the PHP headers, without running PHP
 /// - `ApiVersion` - Enum for the PHP versions (Php80, Php81, Php82, etc.). It
 ///   is `#[non_exhaustive]`, so a `match` on it must have a `_` arm.
 /// - `emit_php_cfg_flags()` - Emits `cargo:rustc-cfg=phpXX` for all supported
