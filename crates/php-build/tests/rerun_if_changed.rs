@@ -33,7 +33,9 @@ fn tmp() -> &'static Path {
 
 fn scratch_crate(name: &str) -> PathBuf {
     let dir = tmp().join(name);
-    let _ = fs::remove_dir_all(&dir);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).unwrap();
+    }
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::create_dir_all(dir.join("php").join("bin")).unwrap();
     fs::create_dir_all(dir.join("php").join("include").join("main")).unwrap();

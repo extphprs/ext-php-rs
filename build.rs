@@ -294,7 +294,7 @@ fn main() -> Result<()> {
     let php = find_php()?;
     let info = PHPInfo::get(&php)?;
     let provider = Provider::new(&info)?;
-    emit_rerun_if_changed(std::iter::once(php.clone()).chain(provider.rerun_paths()?));
+    emit_rerun_if_changed(std::iter::once(php).chain(provider.rerun_paths()?));
 
     let includes = provider.get_includes()?;
     let mut defines = provider.get_defines()?;
