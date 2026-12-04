@@ -15,14 +15,17 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use bindgen::{Abi, RustTarget};
-use ext_php_rs_build::{ApiVersion, PHPInfo, emit_rerun_if_changed, find_php};
+use ext_php_rs_build::{ApiVersion, PHPBuild, emit_rerun_if_changed};
 use impl_::Provider;
 
 /// Provides information about the PHP installation.
-pub trait PHPProvider<'a>: Sized {
+pub trait PHPProvider: Sized {
     /// Create a new PHP provider.
     #[allow(clippy::missing_errors_doc)]
-    fn new(info: &'a PHPInfo) -> Result<Self>;
+    fn new() -> Result<Self>;
+
+    /// Retrieve the PHP build to generate the bindings for.
+    fn build(&self) -> PHPBuild;
 
     /// Retrieve a list of absolute include paths.
     #[allow(clippy::missing_errors_doc)]
@@ -32,11 +35,8 @@ pub trait PHPProvider<'a>: Sized {
     #[allow(clippy::missing_errors_doc)]
     fn get_defines(&self) -> Result<Vec<(&'static str, &'static str)>>;
 
-    /// Retrieve the files and directories, besides the PHP binary, whose
-    /// changes rerun the build script.
-    fn rerun_paths(&self) -> Vec<PathBuf> {
-        Vec::new()
-    }
+    /// Retrieve the files and directories whose changes rerun the build script.
+    fn rerun_paths(&self) -> Vec<PathBuf>;
 
     /// Writes the bindings to a file.
     #[allow(clippy::missing_errors_doc)]
@@ -56,10 +56,9 @@ pub trait PHPProvider<'a>: Sized {
 
 fn add_php_version_defines(
     defines: &mut Vec<(&'static str, &'static str)>,
-    info: &PHPInfo,
+    api_version: u32,
 ) -> Result<()> {
-    let version = info.zend_version()?;
-    let supported_version: ApiVersion = version.try_into()?;
+    let supported_version: ApiVersion = api_version.try_into()?;
 
     for supported_api in supported_version.supported_apis() {
         defines.push((supported_api.define_name(), "1"));
@@ -210,9 +209,8 @@ fn min_api_version() -> ApiVersion {
 
 /// Checks the PHP Zend API version for compatibility with ext-php-rs, setting
 /// any configuration flags required.
-fn check_php_version(info: &PHPInfo) -> Result<()> {
-    let version = info.zend_version()?;
-    let version: ApiVersion = version.try_into()?;
+fn check_php_version(api_version: u32) -> Result<()> {
+    let version: ApiVersion = api_version.try_into()?;
 
     // Infra cfg flags - use these for things that change in the Zend API that don't
     // rely on a feature and the crate user won't care about (e.g. struct field
@@ -287,14 +285,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let php = find_php()?;
-    let info = PHPInfo::get(&php)?;
-    let provider = Provider::new(&info)?;
-    emit_rerun_if_changed(std::iter::once(php).chain(provider.rerun_paths()));
+    let provider = Provider::new()?;
+    let build = provider.build();
+    emit_rerun_if_changed(provider.rerun_paths());
 
     let includes = provider.get_includes()?;
     let mut defines = provider.get_defines()?;
-    add_php_version_defines(&mut defines, &info)?;
+    add_php_version_defines(&mut defines, build.api_version)?;
 
     #[cfg(feature = "observer")]
     defines.push(("EXT_PHP_RS_OBSERVER", "1"));
@@ -303,7 +300,7 @@ fn main() -> Result<()> {
         defines.push(("ZEND_ENABLE_STATIC_TSRMLS_CACHE", "1"));
     }
 
-    check_php_version(&info)?;
+    check_php_version(build.api_version)?;
     build_wrapper(&defines, &includes)?;
 
     #[cfg(feature = "embed")]
@@ -316,10 +313,10 @@ fn main() -> Result<()> {
     let mut out_writer = BufWriter::new(out_file);
     provider.write_bindings(bindings, &mut out_writer)?;
 
-    if info.debug()? {
+    if build.debug {
         println!("cargo:rustc-cfg=php_debug");
     }
-    if info.thread_safety()? {
+    if build.zts {
         println!("cargo:rustc-cfg=php_zts");
     }
     provider.print_extra_link_args()?;

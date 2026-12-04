@@ -17,6 +17,10 @@ In order to develop PHP extensions, you'll need the following installed on your 
 2. The PHP development headers
 3. The `php-config` binary
 
+On Linux and macOS, the build reads the PHP version from the headers that
+`php-config` gives. It does not run `php`, so you can cross-compile. On
+Windows, the build runs `php` to select the PHP development pack.
+
 While the easiest way to get started is to use the packages provided by your distribution,
 we recommend building PHP from source.
 
