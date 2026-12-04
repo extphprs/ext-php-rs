@@ -73,11 +73,11 @@ reach, say so and ask. List any workaround explicitly in the report.
 - PHP is found through `$PHP` (else `php` on `PATH`) and `$PHP_CONFIG`. bindgen needs
   libclang (`LIBCLANG_PATH`). `build.rs` emits the `php8x`, `php_zts` and `php_debug`
   cfgs from the PHP it finds (skill `php-bindings`).
-- The PHP version is baked into the build. `build.rs` reruns when `PHP`, `PHP_CONFIG`
-  or `PATH` change, and when a file gets a newer date in the PHP binary, `php-config`
-  or the include directories (a rebuilt PHP). It does not rerun when a symlink or a
-  shim points to an older install (`brew link php@8.3`, `update-alternatives`): then
-  run `cargo clean -p ext-php-rs`, or the old bindings stay.
+- The build bakes in the PHP version. `build.rs` reruns when `PHP`, `PHP_CONFIG`
+  or `PATH` change. It also reruns when the PHP binary, `php-config` or an include
+  file gets a newer date (a rebuilt PHP). It does not rerun when a symlink or shim
+  points to an older install (`brew link php@8.3`, `update-alternatives`). Then run
+  `cargo clean -p ext-php-rs`, or the old bindings stay.
 - docs.rs builds without PHP from the checked-in `docsrs_bindings.rs`. CI checks this
   path with `DOCS_RS= cargo build` after `cargo clean`.
 - Rust version: the crate uses edition 2024. Windows needs nightly

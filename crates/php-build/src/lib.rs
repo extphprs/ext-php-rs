@@ -351,14 +351,13 @@ pub fn emit_rerun_if_env_changed() {
     println!("cargo:rerun-if-env-changed=PATH");
 }
 
-/// Emits cargo rerun-if-changed for each path that exists.
+/// Emits cargo rerun-if-changed for each existing path.
 ///
-/// Give it the PHP binary, `php-config` and the PHP include directories. The
-/// build script then reruns when a new PHP build replaces these files at the
-/// same path. [`emit_rerun_if_env_changed`] does not see this change. For a
-/// directory, a change to any file inside it reruns the build script. The
-/// function skips missing paths, because cargo reruns a build script on every
-/// build while one of its paths is missing.
+/// Pass the PHP binary, `php-config` and the PHP include directories. The
+/// build script reruns when a new PHP build replaces these files at the same
+/// path. [`emit_rerun_if_env_changed`] does not see this change. For a
+/// directory, any file change inside it reruns the build script. It skips
+/// missing paths because cargo reruns on every build while a path is missing.
 pub fn emit_rerun_if_changed<P: AsRef<Path>>(paths: impl IntoIterator<Item = P>) {
     for path in paths {
         let path = path.as_ref();

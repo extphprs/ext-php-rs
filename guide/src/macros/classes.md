@@ -891,7 +891,7 @@ The `ext-php-rs-build` crate provides several useful utilities:
 - `emit_php_cfg_flags()` - Emits `cargo:rustc-cfg=phpXX` for all supported versions
 - `emit_check_cfg()` - Emits check-cfg to avoid unknown cfg warnings
 - `emit_rerun_if_env_changed()` - Reruns the build script when `PHP` or `PATH` changes
-- `emit_rerun_if_changed()` - Reruns the build script when one of the given files changes, for example a PHP binary that a new build replaces at the same path
+- `emit_rerun_if_changed()` - Reruns the build script when a given path changes, such as a PHP binary replaced at the same path
 
 This is **optional** - if your extension only targets PHP 8.2+, you can use
 `#[php(readonly)]` directly without any build script setup.

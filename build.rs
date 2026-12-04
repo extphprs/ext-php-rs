@@ -32,8 +32,8 @@ pub trait PHPProvider<'a>: Sized {
     #[allow(clippy::missing_errors_doc)]
     fn get_defines(&self) -> Result<Vec<(&'static str, &'static str)>>;
 
-    /// Retrieve the files and directories whose change must rerun the build
-    /// script, besides the PHP binary.
+    /// Retrieve the files and directories, besides the PHP binary, whose
+    /// changes rerun the build script.
     fn rerun_paths(&self) -> Vec<PathBuf> {
         Vec::new()
     }
