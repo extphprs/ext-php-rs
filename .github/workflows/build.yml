@@ -105,6 +105,7 @@ jobs:
             rust: stable
           - os: macos-latest
             rust: nightly
+          - os: ${{ startsWith(github.head_ref, 'release-plz-') && 'macos-latest' || 'none' }}
           - os: macos-latest
             clang: "21"
           - os: ubuntu-latest
