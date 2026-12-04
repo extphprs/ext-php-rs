@@ -48,10 +48,16 @@ impl<'a> PHPProvider<'a> for Provider<'a> {
 
     fn get_includes(&self) -> Result<Vec<PathBuf>> {
         Ok(Self::php_config("--includes")?
-            .split(' ')
+            .split_whitespace()
             .map(|s| s.trim_start_matches("-I"))
             .map(PathBuf::from)
             .collect())
+    }
+
+    fn rerun_paths(&self) -> Result<Vec<PathBuf>> {
+        let mut paths = self.get_includes()?;
+        paths.push(Self::find_bin()?);
+        Ok(paths)
     }
 
     fn get_defines(&self) -> Result<Vec<(&'static str, &'static str)>> {

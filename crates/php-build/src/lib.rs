@@ -7,10 +7,11 @@
 //! # Example
 //!
 //! ```no_run
-//! use ext_php_rs_build::{find_php, PHPInfo, ApiVersion};
+//! use ext_php_rs_build::{find_php, emit_rerun_if_changed, PHPInfo, ApiVersion};
 //!
 //! fn main() -> anyhow::Result<()> {
 //!     let php = find_php()?;
+//!     emit_rerun_if_changed([&php]);
 //!     let info = PHPInfo::get(&php)?;
 //!     let version: ApiVersion = info.zend_version()?.try_into()?;
 //!
@@ -348,6 +349,23 @@ pub fn emit_check_cfg() {
 pub fn emit_rerun_if_env_changed() {
     println!("cargo:rerun-if-env-changed=PHP");
     println!("cargo:rerun-if-env-changed=PATH");
+}
+
+/// Emits cargo rerun-if-changed for each path that exists.
+///
+/// Give it the PHP binary, `php-config` and the PHP include directories. The
+/// build script then reruns when a new PHP build replaces these files at the
+/// same path. [`emit_rerun_if_env_changed`] does not see this change. For a
+/// directory, a change to any file inside it reruns the build script. The
+/// function skips missing paths, because cargo reruns a build script on every
+/// build while one of its paths is missing.
+pub fn emit_rerun_if_changed<P: AsRef<Path>>(paths: impl IntoIterator<Item = P>) {
+    for path in paths {
+        let path = path.as_ref();
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
+    }
 }
 
 #[cfg(test)]

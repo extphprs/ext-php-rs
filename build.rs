@@ -15,7 +15,7 @@ use std::{
 
 use anyhow::{Context, Result, anyhow};
 use bindgen::{Abi, RustTarget};
-use ext_php_rs_build::{ApiVersion, PHPInfo, find_php};
+use ext_php_rs_build::{ApiVersion, PHPInfo, emit_rerun_if_changed, find_php};
 use impl_::Provider;
 
 /// Provides information about the PHP installation.
@@ -31,6 +31,16 @@ pub trait PHPProvider<'a>: Sized {
     /// Retrieve a list of macro definitions to pass to the compiler.
     #[allow(clippy::missing_errors_doc)]
     fn get_defines(&self) -> Result<Vec<(&'static str, &'static str)>>;
+
+    /// Retrieve the files and directories whose change must rerun the build
+    /// script, besides the PHP binary.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the PHP installation cannot be queried.
+    fn rerun_paths(&self) -> Result<Vec<PathBuf>> {
+        Ok(Vec::new())
+    }
 
     /// Writes the bindings to a file.
     #[allow(clippy::missing_errors_doc)]
@@ -284,6 +294,7 @@ fn main() -> Result<()> {
     let php = find_php()?;
     let info = PHPInfo::get(&php)?;
     let provider = Provider::new(&info)?;
+    emit_rerun_if_changed(std::iter::once(php.clone()).chain(provider.rerun_paths()?));
 
     let includes = provider.get_includes()?;
     let mut defines = provider.get_defines()?;
