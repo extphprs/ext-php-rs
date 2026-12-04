@@ -6,19 +6,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod symbol_rename;
+
 /// Generates the C glue required to statically link the extension into
 /// php-src.
 ///
-/// Writes a `config.m4`, a `php_<name>.h` header and a `<name>_glue.c` shim
-/// into an output directory. Copy that directory to `php-src/ext/<name>/`
-/// together with the prebuilt `lib<name>.a` (built with `crate-type =
-/// ["staticlib"]` and `EXT_PHP_RS_STATIC_EXT=1`), then run
+/// Writes a `config.m4`, a `php_<name>.h` header, a `<name>_glue.c` shim and
+/// a copy of the static library (built with `crate-type = ["staticlib"]` and
+/// `EXT_PHP_RS_STATIC_EXT=1`) into an output directory. Copy that directory to
+/// `php-src/ext/<name>/`, then run
 /// `./buildconf --force && ./configure --enable-<name>`.
 ///
-/// Only one ext-php-rs extension can be linked into a single PHP binary:
-/// the `ext_php_rs_*` symbols are fixed names, and two Rust static libraries
-/// collide on the Rust standard library symbols. The shim relies on
-/// `__attribute__((constructor))`, so gcc or clang is required.
+/// The copy renames every symbol the library defines except
+/// `<lib-name>_get_module`, so several extensions can be linked into one PHP
+/// binary without sharing the Rust standard library or ext-php-rs state. The
+/// shim relies on `__attribute__((constructor))`, so gcc or clang is required.
 #[derive(Parser)]
 pub struct StaticGlue {
     /// Path to the Cargo manifest of the extension. Defaults to the manifest
@@ -30,6 +32,10 @@ pub struct StaticGlue {
     /// affects the Rust symbols. Only use to skip `cargo metadata` call.
     #[arg(long)]
     lib_name: Option<String>,
+    /// Path to the static library. Defaults to
+    /// `<target-dir>/release/lib<lib-name>.a`.
+    #[arg(long)]
+    staticlib: Option<PathBuf>,
     /// Directory to write the glue files to. Defaults to `./<ext-name>/`.
     #[arg(short, long)]
     out: Option<PathBuf>,
@@ -47,25 +53,49 @@ pub struct StaticGlue {
 
 impl StaticGlue {
     pub fn handle(self) -> AResult<()> {
-        let lib_name = self
-            .lib_name
-            .map_or_else(|| find_staticlib_target(self.manifest.as_deref()), Ok)?
-            .replace('-', "_");
+        let (lib_name, target_dir) = match self.lib_name {
+            Some(lib_name) => (lib_name, PathBuf::from("target")),
+            None => find_staticlib_target(self.manifest.as_deref())?,
+        };
+        let lib_name = lib_name.replace('-', "_");
         validate_ext_name(&lib_name)?;
         let ext_name = self.ext_name.unwrap_or_else(|| lib_name.clone());
         validate_ext_name(&ext_name)?;
+
+        let staticlib = self
+            .staticlib
+            .unwrap_or_else(|| target_dir.join("release").join(format!("lib{lib_name}.a")));
+        let archive = fs::read(&staticlib).with_context(|| {
+            format!(
+                "Failed to read {}. Build it first with `EXT_PHP_RS_STATIC_EXT=1 cargo build --release`, or pass `--staticlib`",
+                staticlib.display()
+            )
+        })?;
+        let archive = symbol_rename::isolate_archive(
+            &archive,
+            &format!("{lib_name}_get_module"),
+            &format!(".{lib_name}"),
+        )
+        .with_context(|| format!("Failed to isolate the symbols of {}", staticlib.display()))?;
 
         let out_dir = self.out.unwrap_or_else(|| PathBuf::from(&ext_name));
         fs::create_dir_all(&out_dir)
             .with_context(|| format!("Failed to create output directory {}", out_dir.display()))?;
 
         let files = [
-            ("config.m4", render_config_m4(&ext_name, &lib_name)),
-            (&format!("php_{ext_name}.h"), render_header(&ext_name)),
             (
-                &format!("{ext_name}_glue.c"),
-                render_glue_c(&ext_name, &lib_name),
+                "config.m4".to_owned(),
+                render_config_m4(&ext_name, &lib_name).into_bytes(),
             ),
+            (
+                format!("php_{ext_name}.h"),
+                render_header(&ext_name).into_bytes(),
+            ),
+            (
+                format!("{ext_name}_glue.c"),
+                render_glue_c(&ext_name, &lib_name).into_bytes(),
+            ),
+            (format!("lib{lib_name}.a"), archive),
         ];
 
         for (name, content) in &files {
@@ -83,14 +113,11 @@ impl StaticGlue {
 
         println!(
             "\nNext steps:\n\
-             1. Build the static library, using the php-config of a PHP build matching the one you will link into:\n\
-             \x20  PHP_CONFIG=/path/to/php-config EXT_PHP_RS_STATIC_EXT=1 cargo build --release\n\
-             \x20  (EXT_PHP_RS_STATIC_EXT=1 hides the unprefixed get_module export and enables the static TSRMLS cache needed on ZTS)\n\
-             2. Copy the glue into php-src:\n\
+             1. Copy the glue into php-src:\n\
              \x20  cp -r {out} /path/to/php-src/ext/{name}\n\
-             \x20  cp target/release/lib{lib}.a /path/to/php-src/ext/{name}/\n\
-             3. Rebuild the configure script and enable the extension:\n\
-             \x20  cd /path/to/php-src && ./buildconf --force && ./configure --enable-{name} <other flags>",
+             2. Rebuild the configure script and enable the extension:\n\
+             \x20  cd /path/to/php-src && ./buildconf --force && ./configure --enable-{name} <other flags>\n\
+             Run `cargo php static-glue --force` again after each rebuild of lib{lib}.a.",
             out = out_dir.display(),
             name = ext_name,
             lib = lib_name,
@@ -100,7 +127,7 @@ impl StaticGlue {
     }
 }
 
-fn find_staticlib_target(manifest: Option<&Path>) -> AResult<String> {
+fn find_staticlib_target(manifest: Option<&Path>) -> AResult<(String, PathBuf)> {
     let mut cmd = cargo_metadata::MetadataCommand::new();
     if let Some(manifest) = manifest {
         cmd.manifest_path(manifest);
@@ -123,7 +150,7 @@ fn find_staticlib_target(manifest: Option<&Path>) -> AResult<String> {
             "No `staticlib` library target was found. Add \"staticlib\" to `crate-type` in the [lib] section of Cargo.toml.",
         )?;
 
-    Ok(target.name.clone())
+    Ok((target.name.clone(), meta.target_directory.clone().into()))
 }
 
 fn validate_ext_name(name: &str) -> AResult<()> {
@@ -194,7 +221,7 @@ fn render_config_m4(name: &str, lib_name: &str) -> String {
          \n\
          \x20 AC_MSG_CHECKING([for lib{lib_name}.a])\n\
          \x20 if test ! -f \"${upper}_RUST_LIB_DIR/lib{lib_name}.a\"; then\n\
-         \x20   AC_MSG_ERROR([lib{lib_name}.a not found in ${upper}_RUST_LIB_DIR. Build it first (EXT_PHP_RS_STATIC_EXT=1 cargo build --release) and copy it there, or set {upper}_RUST_LIB_DIR.])\n\
+         \x20   AC_MSG_ERROR([lib{lib_name}.a not found in ${upper}_RUST_LIB_DIR. Copy the output of cargo php static-glue there, or set {upper}_RUST_LIB_DIR.])\n\
          \x20 fi\n\
          \x20 AC_MSG_RESULT([${upper}_RUST_LIB_DIR/lib{lib_name}.a])\n\
          \n\

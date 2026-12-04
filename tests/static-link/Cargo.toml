@@ -1,0 +1,3 @@
+[workspace]
+members = ["ext_a", "ext_b"]
+resolver = "3"

@@ -368,6 +368,74 @@ jobs:
           nm -D --defined-only target/release/examples/libhello_world.so | grep -q ' T hello_world_get_module$'
           ! nm -D --defined-only target/release/examples/libhello_world.so | grep -q ' T get_module$'
 
+  test-static-link:
+    name: Link two extensions statically (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      clang: "21"
+      php_src: php-8.5.13
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Checkout php-src
+        uses: actions/checkout@v7
+        with:
+          repository: php/php-src
+          ref: ${{ env.php_src }}
+          path: php-src
+
+      - name: Install php-src build tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y autoconf bison re2c
+
+      - name: Install php-src build tools (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install autoconf bison re2c
+          echo "$(brew --prefix bison)/bin" >> "${GITHUB_PATH}"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Cache cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
+          workspaces: |
+            . -> target
+            tests/static-link -> target
+
+      - name: Cache LLVM and Clang
+        id: cache-llvm
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/llvm-${{ env.clang }}
+          key: ubuntu-latest-llvm-${{ env.clang }}
+
+      - name: Setup LLVM & Clang
+        id: clang
+        if: runner.os == 'Linux'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.clang }}
+          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
+          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
+
+      - name: Configure Clang
+        if: runner.os == 'Linux'
+        run: echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> "${GITHUB_ENV}"
+
+      - name: Link two extensions into php-src and run them
+        run: tests/static-link/run.sh php-src
+
   test-frankenphp:
     name: Test with FrankenPHP (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest
