@@ -70,12 +70,15 @@ reach, say so and ask. List any workaround explicitly in the report.
 
 ## Building
 
-- PHP is found through `$PHP` (else `php` on `PATH`) and `$PHP_CONFIG`. bindgen needs
-  libclang (`LIBCLANG_PATH`). `build.rs` emits the `php8x`, `php_zts` and `php_debug`
-  cfgs from the PHP it finds (skill `php-bindings`).
+- On Linux and macOS, `build.rs` finds `php-config` through `$PHP_CONFIG` (else
+  `php-config` on `PATH`). It reads the PHP version, ZTS and debug mode from the
+  headers of `php-config`, and does not run `php`. On Windows, it runs `php -i`
+  (`$PHP`, else `php` on `PATH`) to select the devel pack. bindgen needs libclang
+  (`LIBCLANG_PATH`). `build.rs` emits the `php8x`, `php_zts` and `php_debug` cfgs
+  from that PHP (skill `php-bindings`).
 - The build bakes in the PHP version. `build.rs` reruns when `PHP`, `PHP_CONFIG`
-  or `PATH` change. It also reruns when the PHP binary, `php-config` or an include
-  file gets a newer date (a rebuilt PHP). It does not rerun when a symlink or shim
+  or `PATH` change. It also reruns when `php-config`, an include file or, on
+  Windows, the PHP binary gets a newer date (a rebuilt PHP). It does not rerun when a symlink or shim
   points to an older install (`brew link php@8.3`, `update-alternatives`). Then run
   `cargo clean -p ext-php-rs`, or the old bindings stay.
 - docs.rs builds without PHP from the checked-in `docsrs_bindings.rs`. CI checks this

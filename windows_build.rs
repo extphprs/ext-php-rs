@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use ext_php_rs_build::Arch;
+use ext_php_rs_build::{Arch, PHPBuild, PHPInfo, find_php};
 use std::{
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -7,21 +7,22 @@ use std::{
 };
 use ureq::tls::{TlsConfig, TlsProvider};
 
-use crate::{PHPInfo, PHPProvider};
+use crate::PHPProvider;
 
 const USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
-pub struct Provider<'a> {
-    info: &'a PHPInfo,
+pub struct Provider {
+    php: PathBuf,
+    build: PHPBuild,
     devel: DevelPack,
 }
 
-impl<'a> Provider<'a> {
+impl Provider {
     /// Retrieves the PHP library name (filename without extension).
     fn get_php_lib_name(&self) -> Result<String> {
         Ok(self
             .devel
-            .php_lib(self.info.debug()?)
+            .php_lib(self.build.debug)
             .file_stem()
             .context("Failed to get PHP library name")?
             .to_string_lossy()
@@ -29,12 +30,12 @@ impl<'a> Provider<'a> {
     }
 }
 
-impl<'a> PHPProvider<'a> for Provider<'a> {
-    fn new(info: &'a PHPInfo) -> Result<Self> {
-        let version = info.version()?;
-        let is_zts = info.thread_safety()?;
-        let arch = info.architecture()?;
-        let devel = DevelPack::new(version, is_zts, arch)?;
+impl PHPProvider for Provider {
+    fn new() -> Result<Self> {
+        let php = find_php()?;
+        let info = PHPInfo::get(&php)?;
+        let build = PHPBuild::from_info(&info)?;
+        let devel = DevelPack::new(info.version()?, build.zts, info.architecture()?)?;
         if let Ok(linker) = get_rustc_linker() {
             if looks_like_msvc_linker(&linker) {
                 println!(
@@ -43,7 +44,15 @@ impl<'a> PHPProvider<'a> for Provider<'a> {
             }
         }
 
-        Ok(Self { info, devel })
+        Ok(Self { php, build, devel })
+    }
+
+    fn build(&self) -> PHPBuild {
+        self.build
+    }
+
+    fn rerun_paths(&self) -> Vec<PathBuf> {
+        vec![self.php.clone()]
     }
 
     fn get_includes(&self) -> Result<Vec<PathBuf>> {
@@ -56,9 +65,9 @@ impl<'a> PHPProvider<'a> for Provider<'a> {
             ("PHP_WIN32", "1"),
             ("WINDOWS", "1"),
             ("WIN32", "1"),
-            ("ZEND_DEBUG", if self.info.debug()? { "1" } else { "0" }),
+            ("ZEND_DEBUG", if self.build.debug { "1" } else { "0" }),
         ];
-        if self.info.thread_safety()? {
+        if self.build.zts {
             defines.push(("ZTS", "1"));
         }
         Ok(defines)
@@ -96,7 +105,7 @@ impl<'a> PHPProvider<'a> for Provider<'a> {
         let php_lib_name = self.get_php_lib_name()?;
         let php_lib_search = self
             .devel
-            .php_lib(self.info.debug()?)
+            .php_lib(self.build.debug)
             .parent()
             .context("Failed to get PHP library parent folder")?
             .to_string_lossy()

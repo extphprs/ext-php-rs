@@ -4,17 +4,17 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use ext_php_rs_build::{find_executable, path_from_env};
+use ext_php_rs_build::{PHPBuild, find_executable, path_from_env};
 
-use crate::{PHPInfo, PHPProvider};
+use crate::PHPProvider;
 
-pub struct Provider<'a> {
-    info: &'a PHPInfo,
+pub struct Provider {
     php_config: PathBuf,
     includes: Vec<PathBuf>,
+    build: PHPBuild,
 }
 
-impl Provider<'_> {
+impl Provider {
     /// Runs `php-config` with one argument, returning the stdout.
     fn php_config(php_config: &Path, arg: &str) -> Result<String> {
         let cmd = Command::new(php_config)
@@ -46,19 +46,24 @@ impl Provider<'_> {
     }
 }
 
-impl<'a> PHPProvider<'a> for Provider<'a> {
-    fn new(info: &'a PHPInfo) -> Result<Self> {
+impl PHPProvider for Provider {
+    fn new() -> Result<Self> {
         let php_config = Self::find_bin()?;
-        let includes = Self::php_config(&php_config, "--includes")?
+        let includes: Vec<PathBuf> = Self::php_config(&php_config, "--includes")?
             .split_whitespace()
             .map(|s| s.trim_start_matches("-I"))
             .map(PathBuf::from)
             .collect();
+        let build = PHPBuild::from_headers(&includes)?;
         Ok(Self {
-            info,
             php_config,
             includes,
+            build,
         })
+    }
+
+    fn build(&self) -> PHPBuild {
+        self.build
     }
 
     fn get_includes(&self) -> Result<Vec<PathBuf>> {
@@ -73,7 +78,7 @@ impl<'a> PHPProvider<'a> for Provider<'a> {
 
     fn get_defines(&self) -> Result<Vec<(&'static str, &'static str)>> {
         let mut defines = vec![];
-        if self.info.thread_safety()? {
+        if self.build.zts {
             defines.push(("ZTS", "1"));
         }
         Ok(defines)

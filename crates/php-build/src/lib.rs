@@ -170,6 +170,94 @@ impl PHPInfo {
     }
 }
 
+/// The PHP build that the bindings depend on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PHPBuild {
+    /// The PHP API version, such as `20240924` for PHP 8.4.
+    pub api_version: u32,
+    /// `true` for a thread-safe (ZTS) PHP.
+    pub zts: bool,
+    /// `true` for a debug PHP.
+    pub debug: bool,
+}
+
+const HEADER_PROBE: &str = r#"#include "php.h"
+ext_php_rs_PHP_API_VERSION PHP_API_VERSION
+ext_php_rs_ZEND_DEBUG ZEND_DEBUG
+#ifdef ZTS
+ext_php_rs_ZTS 1
+#else
+ext_php_rs_ZTS 0
+#endif
+"#;
+
+impl PHPBuild {
+    /// Reads the PHP build from the PHP headers, without running PHP.
+    ///
+    /// Pass the include directories that `php-config --includes` gives. The C
+    /// preprocessor of the target reads `php.h`, so this also works when you
+    /// cross-compile. Call it from a build script, because it writes a file in
+    /// `OUT_DIR`. On Windows, use [`PHPBuild::from_info`]: there `php.h` needs
+    /// the defines of the PHP build.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `OUT_DIR` is not set, if the preprocessor fails, or
+    /// if the headers do not define the values.
+    pub fn from_headers<P: AsRef<Path>>(includes: impl IntoIterator<Item = P>) -> Result<Self> {
+        let probe = path_from_env("OUT_DIR")
+            .context("`OUT_DIR` is not set: call `PHPBuild::from_headers` from a build script")?
+            .join("ext_php_rs_build_probe.c");
+        std::fs::write(&probe, HEADER_PROBE).context("Failed to write the PHP header probe")?;
+        let expanded = cc::Build::new()
+            .file(&probe)
+            .includes(includes)
+            .try_expand()
+            .context("Failed to preprocess the PHP headers")?;
+        Self::parse(&String::from_utf8_lossy(&expanded))
+    }
+
+    /// Reads the PHP build from the output of `php -i`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the output does not contain the values.
+    pub fn from_info(info: &PHPInfo) -> Result<Self> {
+        Ok(Self {
+            api_version: info.zend_version()?,
+            zts: info.thread_safety()?,
+            debug: info.debug()?,
+        })
+    }
+
+    fn parse(expanded: &str) -> Result<Self> {
+        let value = |name: &str| -> Result<u32> {
+            let marker = format!("ext_php_rs_{name}");
+            let value = expanded
+                .lines()
+                .find_map(|line| {
+                    let mut tokens = line.split_whitespace();
+                    (tokens.next() == Some(marker.as_str())).then(|| tokens.collect::<String>())
+                })
+                .with_context(|| format!("The PHP header probe did not output `{name}`"))?;
+            value
+                .parse()
+                .with_context(|| format!("The PHP headers define `{name}` as `{value}`"))
+        };
+        let flag = |name: &str| match value(name)? {
+            0 => Ok(false),
+            1 => Ok(true),
+            other => bail!("The PHP headers define `{name}` as `{other}`"),
+        };
+        Ok(Self {
+            api_version: value("PHP_API_VERSION")?,
+            zts: flag("ZTS")?,
+            debug: flag("ZEND_DEBUG")?,
+        })
+    }
+}
+
 /// PHP architecture (Windows only).
 #[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -369,7 +457,54 @@ pub fn emit_rerun_if_changed<P: AsRef<Path>>(paths: impl IntoIterator<Item = P>)
 
 #[cfg(test)]
 mod tests {
-    use super::{ApiVersion, MAX_API_VERSION};
+    use super::{ApiVersion, MAX_API_VERSION, PHPBuild};
+
+    #[test]
+    fn parses_the_header_probe() {
+        let cases = [
+            ("0", "0", false, false),
+            ("1", "0", true, false),
+            ("0", "1", false, true),
+            ("1", "1", true, true),
+        ];
+        for (zts, debug, expected_zts, expected_debug) in cases {
+            let expanded = format!(
+                "# 1 \"probe.c\"\nint zend_dummy;\n\
+                 ext_php_rs_PHP_API_VERSION 20240924\n\
+                 ext_php_rs_ZEND_DEBUG {debug}\n\
+                 ext_php_rs_ZTS {zts}\n"
+            );
+            assert_eq!(
+                PHPBuild::parse(&expanded).unwrap(),
+                PHPBuild {
+                    api_version: 20_240_924,
+                    zts: expected_zts,
+                    debug: expected_debug,
+                },
+                "ZTS {zts}, ZEND_DEBUG {debug}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_an_undefined_macro() {
+        let expanded = "ext_php_rs_PHP_API_VERSION 20240924\n\
+                        ext_php_rs_ZEND_DEBUG ZEND_DEBUG\n\
+                        ext_php_rs_ZTS 0\n";
+        let error = PHPBuild::parse(expanded).unwrap_err().to_string();
+        assert_eq!(error, "The PHP headers define `ZEND_DEBUG` as `ZEND_DEBUG`");
+    }
+
+    #[test]
+    fn rejects_a_missing_marker() {
+        let error = PHPBuild::parse("ext_php_rs_ZTS 0\n")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "The PHP header probe did not output `PHP_API_VERSION`"
+        );
+    }
 
     #[test]
     fn api_version_bounds() {

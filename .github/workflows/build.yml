@@ -88,6 +88,10 @@ jobs:
         env:
           DOCS_RS: ""
         run: cargo clean && cargo build
+      - name: Build without the php binary
+        env:
+          PHP: /nonexistent/php
+        run: cargo build
 
   build:
     name: Build and Test
