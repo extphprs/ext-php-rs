@@ -59,21 +59,33 @@ binary. It cannot be loaded with `extension=` or linked against a prebuilt
 
 ## Generating the glue
 
-The [`cargo-php`](https://crates.io/crates/cargo-php) CLI generates the three
-files php-src needs:
+Build the static library first (see [The two-pass build](#the-two-pass-build)).
+Then the [`cargo-php`](https://crates.io/crates/cargo-php) CLI writes the files
+that php-src needs:
 
 ```sh
 cargo php static-glue
 ```
 
-This writes a directory named after your extension containing:
+This writes a directory named after your extension. The directory contains:
 
-- `config.m4`: enables the extension with `--enable-<name>` and links the
-  prebuilt `lib<name>.a`.
+- `config.m4`: enables the extension with `--enable-<name>` and links
+  `lib<name>.a`.
 - `php_<name>.h`: declares `<name>_module_entry` and the
   `phpext_<name>_ptr` define that php-src scans for.
 - `<name>_glue.c`: the constructor shim copying `*<crate_name>_get_module()`
   into `<name>_module_entry`.
+- `lib<name>.a`: a copy of `target/release/lib<crate_name>.a`. Use
+  `--staticlib` to read a different file.
+
+In the copy, each symbol that the library defines gets the suffix
+`.<crate_name>`. Only `<crate_name>_get_module` keeps its name. Then each
+extension uses its own copy of the Rust standard library and of `ext-php-rs`,
+as a `.so` extension does. You can link many extensions into one PHP binary,
+also if different Rust versions compiled them.
+
+Run `cargo php static-glue --force` again after each build of the static
+library.
 
 The extension name defaults to the library target name with dashes replaced
 by underscores; override it with `--ext-name`. The override only affects file
@@ -104,12 +116,11 @@ solution is two passes:
    cargo build --release
    ```
 
-3. Copy the glue and the static library into php-src:
+3. Generate the glue and copy it into php-src:
 
    ```sh
    cargo php static-glue
    cp -r my_ext php-src/ext/my_ext
-   cp target/release/libmy_ext.a php-src/ext/my_ext/
    ```
 
 4. Build the final PHP:
@@ -141,12 +152,6 @@ and add `--enable-<name>` to the configure flags.
 
 ## Caveats
 
-- **One Rust extension per PHP binary.** The `ext_php_rs_*` symbols have
-  fixed names, and two Rust static libraries collide on the Rust standard
-  library symbols. Bundle all your Rust functionality into a single extension
-  crate. Co-linking with C extensions is fine, including ones that export an
-  unguarded `get_module`, as long as the Rust library is built with
-  `EXT_PHP_RS_STATIC_EXT=1`.
 - **gcc/clang only.** The shim relies on `__attribute__((constructor))`.
   Statically linking into a Windows PHP build is not supported.
 - **Keep the `.a` in sync.** The static library embeds bindings generated

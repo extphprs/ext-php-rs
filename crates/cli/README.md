@@ -145,14 +145,14 @@ cargo-php-static-glue
 
 Generates the C glue required to statically link the extension into php-src.
 
-Writes a `config.m4`, a `php_<name>.h` header and a `<name>_glue.c` shim into an output directory.
-Copy that directory to `php-src/ext/<name>/` together with the prebuilt `lib<name>.a` (built with
-`crate-type = ["staticlib"]` and `EXT_PHP_RS_STATIC_EXT=1`), then run
+Writes a `config.m4`, a `php_<name>.h` header, a `<name>_glue.c` shim and a copy of the static
+library (built with `crate-type = ["staticlib"]` and `EXT_PHP_RS_STATIC_EXT=1`) into an output
+directory. Copy that directory to `php-src/ext/<name>/`, then run
 `./buildconf --force && ./configure --enable-<name>`.
 
-Only one ext-php-rs extension can be linked into a single PHP binary: the `ext_php_rs_*` symbols
-are fixed names, and two Rust static libraries collide on the Rust standard library symbols. The
-shim relies on `__attribute__((constructor))`, so gcc or clang is required.
+The copy renames every symbol the library defines except `<lib-name>_get_module`, so several
+extensions can be linked into one PHP binary without sharing the Rust standard library or
+ext-php-rs state. The shim relies on `__attribute__((constructor))`, so gcc or clang is required.
 
 USAGE:
     cargo-php static-glue [OPTIONS]
@@ -161,6 +161,9 @@ OPTIONS:
         --lib-name <LIB_NAME>
             Name used for the php-src extension. Defaults to the library target name with dashes
             replaced by underscores. Must be a valid library name
+
+        --staticlib <STATICLIB>
+            Path to the static library. Defaults to `<target-dir>/release/lib<lib-name>.a`
 
         --ext-name <EXT_NAME>
             Name used for the target library. Defaults to `<lib-name>` if provided, or the library

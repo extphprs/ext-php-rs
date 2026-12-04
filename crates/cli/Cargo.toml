@@ -24,9 +24,12 @@ libloading = "0.9"
 cargo_metadata = "0.23"
 semver = "1.0"
 libc = "0.2"
+object = { version = "0.41", default-features = false, features = ["std", "read_core", "archive", "elf", "macho"] }
+ar_archive_writer = "0.5"
 
 [lints.rust]
 missing_docs = "warn"
 
 [dev-dependencies]
 insta = "1"
+object = { version = "0.41", default-features = false, features = ["std", "read_core", "archive", "elf", "macho", "write_std"] }
