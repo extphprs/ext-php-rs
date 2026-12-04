@@ -34,12 +34,8 @@ pub trait PHPProvider<'a>: Sized {
 
     /// Retrieve the files and directories whose change must rerun the build
     /// script, besides the PHP binary.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the PHP installation cannot be queried.
-    fn rerun_paths(&self) -> Result<Vec<PathBuf>> {
-        Ok(Vec::new())
+    fn rerun_paths(&self) -> Vec<PathBuf> {
+        Vec::new()
     }
 
     /// Writes the bindings to a file.
@@ -294,7 +290,7 @@ fn main() -> Result<()> {
     let php = find_php()?;
     let info = PHPInfo::get(&php)?;
     let provider = Provider::new(&info)?;
-    emit_rerun_if_changed(std::iter::once(php).chain(provider.rerun_paths()?));
+    emit_rerun_if_changed(std::iter::once(php).chain(provider.rerun_paths()));
 
     let includes = provider.get_includes()?;
     let mut defines = provider.get_defines()?;

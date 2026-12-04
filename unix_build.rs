@@ -1,4 +1,7 @@
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use anyhow::{Context, Result, bail};
 use ext_php_rs_build::{find_executable, path_from_env};
@@ -7,12 +10,14 @@ use crate::{PHPInfo, PHPProvider};
 
 pub struct Provider<'a> {
     info: &'a PHPInfo,
+    php_config: PathBuf,
+    includes: Vec<PathBuf>,
 }
 
 impl Provider<'_> {
     /// Runs `php-config` with one argument, returning the stdout.
-    fn php_config(arg: &str) -> Result<String> {
-        let cmd = Command::new(Self::find_bin()?)
+    fn php_config(php_config: &Path, arg: &str) -> Result<String> {
+        let cmd = Command::new(php_config)
             .arg(arg)
             .output()
             .context("Failed to run `php-config`")?;
@@ -43,21 +48,27 @@ impl Provider<'_> {
 
 impl<'a> PHPProvider<'a> for Provider<'a> {
     fn new(info: &'a PHPInfo) -> Result<Self> {
-        Ok(Self { info })
-    }
-
-    fn get_includes(&self) -> Result<Vec<PathBuf>> {
-        Ok(Self::php_config("--includes")?
+        let php_config = Self::find_bin()?;
+        let includes = Self::php_config(&php_config, "--includes")?
             .split_whitespace()
             .map(|s| s.trim_start_matches("-I"))
             .map(PathBuf::from)
-            .collect())
+            .collect();
+        Ok(Self {
+            info,
+            php_config,
+            includes,
+        })
     }
 
-    fn rerun_paths(&self) -> Result<Vec<PathBuf>> {
-        let mut paths = self.get_includes()?;
-        paths.push(Self::find_bin()?);
-        Ok(paths)
+    fn get_includes(&self) -> Result<Vec<PathBuf>> {
+        Ok(self.includes.clone())
+    }
+
+    fn rerun_paths(&self) -> Vec<PathBuf> {
+        let mut paths = self.includes.clone();
+        paths.push(self.php_config.clone());
+        paths
     }
 
     fn get_defines(&self) -> Result<Vec<(&'static str, &'static str)>> {
