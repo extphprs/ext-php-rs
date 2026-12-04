@@ -104,6 +104,9 @@ jobs:
           - os: windows-latest
             rust: stable
           - os: macos-latest
+            rust: nightly
+          - os: ${{ startsWith(github.head_ref, 'release-plz-') && 'macos-latest' || 'none' }}
+          - os: macos-latest
             clang: "21"
           - os: ubuntu-latest
             clang: "15"
@@ -173,8 +176,6 @@ jobs:
         run: cargo build --release --features closure,anyhow,runtime,observer --workspace
       # Test
       - name: Test inline examples
-        # Macos fails on unstable rust. We skip the inline examples test for now.
-        if: "!(contains(matrix.os, 'macos') && matrix.rust == 'nightly')"
         run: cargo test --release --workspace --features closure,anyhow,runtime,observer --no-fail-fast
   compile-fail:
     name: Macro diagnostics (compile-fail)
