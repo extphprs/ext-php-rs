@@ -3,7 +3,9 @@
 //! This uses the shared `ext-php-rs-build` crate to detect the PHP version
 //! and emit the appropriate cfg flags for conditional compilation.
 
-use ext_php_rs_build::{ApiVersion, PHPInfo, emit_check_cfg, emit_rerun_if_env_changed, find_php};
+use ext_php_rs_build::{
+    ApiVersion, PHPInfo, emit_check_cfg, emit_rerun_if_changed, emit_rerun_if_env_changed, find_php,
+};
 
 fn main() {
     // Declare check-cfg for all PHP version flags
@@ -16,6 +18,7 @@ fn main() {
         eprintln!("Warning: Could not find PHP executable, version-specific tests may not run");
         return;
     };
+    emit_rerun_if_changed([&php]);
 
     let Ok(info) = PHPInfo::get(&php) else {
         eprintln!("Warning: Could not get PHP info, version-specific tests may not run");

@@ -855,10 +855,15 @@ anyhow = "1"
 Then create a `build.rs` that detects the PHP version and emits cfg flags:
 
 ```rust,ignore
-use ext_php_rs_build::{find_php, PHPInfo, ApiVersion, emit_php_cfg_flags, emit_check_cfg};
+use ext_php_rs_build::{
+    find_php, PHPInfo, ApiVersion, emit_php_cfg_flags, emit_check_cfg,
+    emit_rerun_if_changed, emit_rerun_if_env_changed,
+};
 
 fn main() -> anyhow::Result<()> {
+    emit_rerun_if_env_changed();
     let php = find_php()?;
+    emit_rerun_if_changed([&php]);
     let info = PHPInfo::get(&php)?;
     let version: ApiVersion = info.zend_version()?.try_into()?;
 
@@ -885,6 +890,8 @@ The `ext-php-rs-build` crate provides several useful utilities:
 - `ApiVersion` - Enum for the PHP versions (Php80, Php81, Php82, etc.). It is `#[non_exhaustive]`, so a `match` on it must have a `_` arm.
 - `emit_php_cfg_flags()` - Emits `cargo:rustc-cfg=phpXX` for all supported versions
 - `emit_check_cfg()` - Emits check-cfg to avoid unknown cfg warnings
+- `emit_rerun_if_env_changed()` - Reruns the build script when `PHP` or `PATH` changes
+- `emit_rerun_if_changed()` - Reruns the build script when a given path changes, such as a PHP binary replaced at the same path
 
 This is **optional** - if your extension only targets PHP 8.2+, you can use
 `#[php(readonly)]` directly without any build script setup.
