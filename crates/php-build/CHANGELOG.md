@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-build-v0.2.1...ext-php-rs-build-v0.2.2) - 2026-12-05
+
+### Added
+- *(build)* Build without running php on Linux and macOS ([#867](https://github.com/extphprs/ext-php-rs/pull/867)) (by @ptondereau) [[#867](https://github.com/extphprs/ext-php-rs/issues/867)] 
+
+### Fixed
+- *(build)* Rerun the build script when PHP changes at the same path ([#866](https://github.com/extphprs/ext-php-rs/pull/866)) (by @ptondereau) [[#866](https://github.com/extphprs/ext-php-rs/issues/866)] 
 ## [0.2.1](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-build-v0.2.0...ext-php-rs-build-v0.2.1) - 2026-11-16
 
 ### Fixed
