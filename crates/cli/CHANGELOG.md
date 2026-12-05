@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.2.5](https://github.com/extphprs/ext-php-rs/compare/cargo-php-v0.2.4...cargo-php-v0.2.5) - 2026-12-05
+
+### Added
+- *(cargo-php)* Link several extensions into one PHP binary ([#868](https://github.com/extphprs/ext-php-rs/pull/868)) (by @ptondereau) [[#868](https://github.com/extphprs/ext-php-rs/issues/868)] 
 ## [0.2.4](https://github.com/extphprs/ext-php-rs/compare/cargo-php-v0.2.3...cargo-php-v0.2.4) - 2026-11-25
 
 ### Other
