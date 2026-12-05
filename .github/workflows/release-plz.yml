@@ -20,10 +20,26 @@ env:
   php_version: "8.6"
 
 jobs:
+  main-head:
+    name: Read main head
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions: {}
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+    steps:
+      - name: Read main head
+        id: head
+        shell: bash
+        run: |
+          sha=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   release-plz-release:
     name: Release-plz release
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    needs: main-head
+    if: needs.main-head.outputs.sha == github.sha
     permissions:
       id-token: write
     outputs:
@@ -80,7 +96,8 @@ jobs:
   release-plz-pr:
     name: Release-plz PR
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    needs: main-head
+    if: needs.main-head.outputs.sha == github.sha
     permissions:
       id-token: write
     concurrency:
