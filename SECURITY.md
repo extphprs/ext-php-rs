@@ -27,22 +27,30 @@ Give this data in the report:
 - The PHP version and the build type (ZTS or NTS)
 - The operating system
 - A small example that shows the problem
-- The effect of the problem, for example a crash or a memory corruption
+- The input that the attacker controls, and how this input gets to the extension
+- The effect of the problem, for example remote code execution
 
 ## Scope
 
-These problems are security problems:
+A problem is a security problem only when all these conditions are true:
 
-- Undefined behavior that safe Rust code can cause through the `ext-php-rs` API
-- Memory errors, for example use after free, double free, or out-of-bounds access
-- Unsound code that the macros generate
-- PHP code that can corrupt memory in an extension that uses only the safe API
+- The attacker controls only the input of the extension, for example the body of an HTTP request or an uploaded file.
+- The extension uses only the safe API and the macros of `ext-php-rs`.
+- The effect is one of these:
+  - Remote code execution
+  - A memory write out of bounds, or a use after free
+  - A read of data that the attacker must not see
 
-These problems are not in the scope of this policy:
+These problems are not security problems:
 
+- Problems that occur only when the attacker runs their own PHP code. The [PHP security policy](https://github.com/php/policies/blob/main/security-classification.rst) has the same rule.
+- Memory errors and undefined behavior that only the Rust code of the extension can cause, with no input from an attacker
+- Crashes and panics with no memory corruption
 - Problems that occur only when `unsafe` code does not obey its documented safety contract
 - Vulnerabilities in PHP itself. Report them to [php-src](https://github.com/php/php-src/security).
 - Vulnerabilities in an extension that uses `ext-php-rs`. Report them to the authors of that extension.
+
+Open a [public issue](https://github.com/extphprs/ext-php-rs/issues) for all other bugs, memory errors included.
 
 ## Our Process
 
