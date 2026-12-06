@@ -14,6 +14,7 @@ use crate::{
     class::{PhpClass, RegisteredClass},
     convert::{FromZendObject, FromZval, IntoZval},
     error::{Error, Result},
+    exception::init_throwable,
     ffi::{
         ext_php_rs_zend_object_alloc, ext_php_rs_zend_object_release, object_properties_init,
         zend_object, zend_object_std_init, zend_objects_clone_members,
@@ -75,11 +76,20 @@ impl<T: RegisteredClass> ZendClassObject<T> {
         Self::internal_new(Some(val), ce)
     }
 
+    fn internal_new(val: Option<T>, ce: Option<&'static ClassEntry>) -> ZBox<Self> {
+        let mut obj = Self::new_bare(val, ce);
+        // SAFETY: `new_bare` returns a live object.
+        unsafe { init_throwable(&mut obj.std) };
+        obj
+    }
+
+    /// Like `internal_new`, without the `file`, `line` and `trace` of a
+    /// `Throwable` class: a clone copies them from its source.
     #[expect(
         clippy::expect_used,
         reason = "the Zend allocator aborts the process on OOM, so the pointer is never null"
     )]
-    fn internal_new(val: Option<T>, ce: Option<&'static ClassEntry>) -> ZBox<Self> {
+    pub(crate) fn new_bare(val: Option<T>, ce: Option<&'static ClassEntry>) -> ZBox<Self> {
         let size = mem::size_of::<ZendClassObject<T>>();
         let meta = T::get_metadata();
         let ce = ptr::from_ref(ce.unwrap_or_else(|| meta.ce())).cast_mut();
@@ -111,7 +121,7 @@ impl<T: RegisteredClass> ZendClassObject<T> {
     pub(crate) unsafe fn new_clone(val: T, source: *mut ZendObject) -> ZBox<Self> {
         // SAFETY: the class entry of a live object outlives the object.
         let ce = unsafe { (*source).ce.as_ref() };
-        let mut new = Self::internal_new(Some(val), ce);
+        let mut new = Self::new_bare(Some(val), ce);
         // SAFETY: `new` has the class of `source`, so both objects have the
         // same number of property slots.
         unsafe { zend_objects_clone_members(&raw mut new.std, source) };

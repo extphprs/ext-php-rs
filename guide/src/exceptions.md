@@ -67,6 +67,46 @@ pub fn module(module: ModuleBuilder) -> ModuleBuilder {
 # fn main() {}
 ```
 
+## Exception classes
+
+A `#[php_class]` can extend `Exception` or `Error`. Its objects get the file,
+the line and the trace of the PHP code that creates them, as in PHP.
+
+```rust,no_run
+# #![cfg_attr(windows, feature(abi_vectorcall))]
+# extern crate ext_php_rs;
+use ext_php_rs::prelude::*;
+use ext_php_rs::zend::ce;
+
+#[php_class]
+#[php(extends(ce = ce::exception, stub = "\\Exception"))]
+pub struct MyException;
+
+#[php_function]
+pub fn fail() -> PhpResult<()> {
+    Err(PhpException::from_class::<MyException>("failed".into()))
+}
+
+#[php_module]
+pub fn module(module: ModuleBuilder) -> ModuleBuilder {
+    module.class::<MyException>().function(wrap_function!(fail))
+}
+# fn main() {}
+```
+
+```php
+<?php
+
+try {
+    fail();
+} catch (MyException $e) {
+    var_dump($e->getLine());                 // int(4)
+    var_dump($e->getTrace()[0]['function']); // string(4) "fail"
+}
+```
+
+A Rust property with the name `file`, `line` or `trace` keeps its Rust value.
+
 ## Panics
 
 A Rust panic never crosses the `extern "C"` boundary into PHP. The crate catches

@@ -10,11 +10,53 @@ use ext_php_rs::{
 #[derive(Debug)]
 pub struct TestException;
 
+#[php_class]
+#[php(name = "Test\\TestError")]
+#[php(extends(ce = ce::error, stub = "\\Error"))]
+pub struct TestError;
+
+#[php_class]
+#[php(name = "Test\\TestNewException")]
+#[php(extends(ce = ce::exception, stub = "\\Exception"))]
+pub struct TestNewException;
+
+#[php_impl]
+impl TestNewException {
+    pub fn __construct() -> Self {
+        Self
+    }
+}
+
+#[php_class]
+#[php(name = "Test\\TestFileException")]
+#[php(extends(ce = ce::exception, stub = "\\Exception"))]
+pub struct TestFileException {
+    #[php(prop, flags = ext_php_rs::flags::PropertyFlags::Public)]
+    file: String,
+}
+
 #[php_function]
 pub fn throw_custom_exception() -> PhpResult<i32> {
     Err(PhpException::from_class::<TestException>(
         "Not good custom!".into(),
     ))
+}
+
+#[php_function]
+pub fn throw_custom_error(message: String) -> PhpResult<()> {
+    Err(PhpException::from_class::<TestError>(message))
+}
+
+#[php_function]
+pub fn make_custom_exception() -> TestNewException {
+    TestNewException
+}
+
+#[php_function]
+pub fn make_file_exception() -> TestFileException {
+    TestFileException {
+        file: "index.js".into(),
+    }
 }
 
 #[php_function]
@@ -75,7 +117,13 @@ pub fn throw_nul_message() {
 pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     builder
         .class::<TestException>()
+        .class::<TestError>()
+        .class::<TestNewException>()
+        .class::<TestFileException>()
         .class::<TestCredentials>()
+        .function(wrap_function!(throw_custom_error))
+        .function(wrap_function!(make_custom_exception))
+        .function(wrap_function!(make_file_exception))
         .function(wrap_function!(throw_with_password))
         .function(wrap_function!(throw_default_exception))
         .function(wrap_function!(throw_custom_exception))

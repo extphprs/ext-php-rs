@@ -2,6 +2,22 @@
 
 require __DIR__ . '/../_utils.php';
 
+final class PhpSubException extends \Test\TestNewException
+{
+}
+
+function assert_same_origin(\Throwable $expected, \Throwable $actual): void
+{
+    assert($expected->getFile() === $actual->getFile(), $actual->getFile());
+    assert($expected->getLine() === $actual->getLine(), (string) $actual->getLine());
+    assert($expected->getTrace() === $actual->getTrace(), $actual->getTraceAsString());
+}
+
+function new_exceptions(): array
+{
+    return [new \Exception(), new \Test\TestNewException(), new PhpSubException()];
+}
+
 assert_exception_thrown(fn() => throw_default_exception(), \Exception::class);
 
 try {
@@ -10,6 +26,56 @@ try {
     // Check if object is initiated
     assert($e instanceof \Test\TestException);
     assert('Not good custom!' === $e->getMessage());
+}
+
+try {
+    $line = __LINE__ + 1;
+    throw_custom_exception();
+    assert(false, 'throw_custom_exception should throw');
+} catch (\Test\TestException $e) {
+    assert(__FILE__ === $e->getFile(), $e->getFile());
+    assert($line === $e->getLine(), (string) $e->getLine());
+    assert(1 === count($e->getTrace()), $e->getTraceAsString());
+    assert('throw_custom_exception' === $e->getTrace()[0]['function'], $e->getTraceAsString());
+}
+
+[$php, $rust, $sub] = new_exceptions();
+assert('new_exceptions' === $php->getTrace()[0]['function'], $php->getTraceAsString());
+assert_same_origin($php, $rust);
+assert_same_origin($php, $sub);
+
+$line = __LINE__ + 1;
+$made = make_custom_exception();
+assert(__FILE__ === $made->getFile(), $made->getFile());
+assert($line === $made->getLine(), (string) $made->getLine());
+assert('make_custom_exception' === $made->getTrace()[0]['function'], $made->getTraceAsString());
+
+$line = __LINE__ + 1;
+$js = make_file_exception();
+assert('index.js' === $js->getFile(), $js->getFile());
+assert($line === $js->getLine(), (string) $js->getLine());
+
+// @mago-expect lint:no-ini-set
+ini_set('zend.exception_ignore_args', '0');
+
+try {
+    $line = __LINE__ + 1;
+    throw_custom_error('with args');
+    assert(false, 'throw_custom_error should throw');
+} catch (\Test\TestError $e) {
+    assert(__FILE__ === $e->getFile(), $e->getFile());
+    assert($line === $e->getLine(), (string) $e->getLine());
+    assert(['with args'] === $e->getTrace()[0]['args'], $e->getTraceAsString());
+}
+
+// @mago-expect lint:no-ini-set
+ini_set('zend.exception_ignore_args', '1');
+
+try {
+    throw_custom_error('without args');
+    assert(false, 'throw_custom_error should throw');
+} catch (\Test\TestError $e) {
+    assert(!array_key_exists('args', $e->getTrace()[0]), $e->getTraceAsString());
 }
 
 try {
@@ -59,6 +125,34 @@ try {
 } catch (\Throwable $e) {
     assert(get_class($e) === \Error::class, get_class($e));
     assert(str_contains($e->getMessage(), 'original message: before\\0after'), $e->getMessage());
+}
+
+if (PHP_VERSION_ID >= 80_400) {
+    // @mago-expect lint:no-eval
+    eval(<<<'PHP'
+        final class HookedPhpException extends \Exception
+        {
+            protected string $file {
+                set(string $value) {
+                    $this->file = 'hooked:' . $value;
+                }
+            }
+        }
+
+        final class HookedRustException extends \Test\TestNewException
+        {
+            protected string $file {
+                set(string $value) {
+                    $this->file = 'hooked:' . $value;
+                }
+            }
+        }
+        PHP);
+
+    $php = new HookedPhpException();
+    $rust = new HookedRustException();
+    assert('hooked:' . __FILE__ === $php->getFile(), $php->getFile());
+    assert($php->getFile() === $rust->getFile(), $rust->getFile());
 }
 
 // `#[php(sensitive(...))]` marks parameters `#[\SensitiveParameter]`, so traces hide their values.

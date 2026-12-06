@@ -33,6 +33,7 @@
 #ifdef EXT_PHP_RS_PHP_81
 #include "zend_enum.h"
 #endif
+#include "zend_builtin_functions.h"
 #include "zend_exceptions.h"
 #include "zend_inheritance.h"
 #include "zend_interfaces.h"
