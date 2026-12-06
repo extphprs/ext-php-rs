@@ -332,7 +332,7 @@ pub(crate) unsafe fn init_throwable(object: &mut ZendObject) {
             object,
             _zend_known_string_id_ZEND_STR_FILE,
             &mut file,
-        )
+        );
     };
 
     let mut line = Zval::new();
@@ -345,7 +345,7 @@ pub(crate) unsafe fn init_throwable(object: &mut ZendObject) {
             object,
             _zend_known_string_id_ZEND_STR_LINE,
             &mut line,
-        )
+        );
     };
 
     if has_frame {
@@ -365,7 +365,7 @@ pub(crate) unsafe fn init_throwable(object: &mut ZendObject) {
                 object,
                 _zend_known_string_id_ZEND_STR_TRACE,
                 &mut trace,
-            )
+            );
         };
     }
 }
