@@ -1,14 +1,19 @@
 //! Types and functions used for throwing exceptions from Rust to PHP.
 
-use std::{fmt::Debug, ptr};
+use std::{ffi::CStr, fmt::Debug, ptr};
 
 use crate::{
     class::RegisteredClass,
     error::{Error, Result},
-    ffi::zend_throw_exception,
-    ffi::zend_throw_exception_object,
+    ffi::{
+        _zend_known_string_id, _zend_known_string_id_ZEND_STR_FILE,
+        _zend_known_string_id_ZEND_STR_LINE, _zend_known_string_id_ZEND_STR_TRACE,
+        DEBUG_BACKTRACE_IGNORE_ARGS, ext_php_rs_executor_globals, zend_fetch_debug_backtrace,
+        zend_get_executed_filename, zend_get_executed_lineno, zend_known_strings,
+        zend_std_write_property, zend_throw_exception, zend_throw_exception_object,
+    },
     flags::ClassFlags,
-    types::{ZendStr, Zval},
+    types::{ZendObject, ZendStr, Zval},
     zend::{ClassEntry, ExecutorGlobals, ce},
 };
 
@@ -283,6 +288,113 @@ pub fn throw_object(zval: Zval) -> Result<()> {
     let mut zv = core::mem::ManuallyDrop::new(zval);
     unsafe { zend_throw_exception_object(core::ptr::addr_of_mut!(zv).cast()) };
     Ok(())
+}
+
+/// Sets `file`, `line` and `trace` on a new object of a `Throwable` class, as
+/// `zend_default_exception_new` does. A Rust class replaces that
+/// `create_object` handler of `Exception` and `Error`.
+///
+/// A `Throwable` class extends `Exception` or `Error`
+/// (`zend_implement_throwable`), and `trace` is private to them, so the values
+/// are written in the scope of that parent. They go through the standard
+/// handler, not the handlers of the class: a property hook of a PHP subclass
+/// runs, and a Rust property with one of these names keeps its value.
+///
+/// # Safety
+///
+/// `object` is a live object.
+pub(crate) unsafe fn init_throwable(object: &mut ZendObject) {
+    // SAFETY: a live object points to its class entry.
+    let class = unsafe { &*object.ce };
+    if !class.instance_of(ce::throwable()) {
+        return;
+    }
+    let scope = if class.instance_of(ce::exception()) {
+        ce::exception()
+    } else {
+        ce::error()
+    };
+
+    // SAFETY: the executor globals live as long as the process.
+    let eg = unsafe { ext_php_rs_executor_globals().as_ref() };
+    let has_frame = eg.is_some_and(|eg| !eg.current_execute_data.is_null());
+    let ignore_args = eg.is_some_and(|eg| eg.exception_ignore_args);
+
+    // SAFETY: the engine returns a NUL-terminated name that outlives the call,
+    // `[no active file]` outside a frame.
+    let name = unsafe { CStr::from_ptr(zend_get_executed_filename()) };
+    let mut file = Zval::new();
+    file.set_zend_string(ZendStr::from_c_str(name, false));
+    // SAFETY: `object` is live.
+    unsafe {
+        write_property(
+            scope,
+            object,
+            _zend_known_string_id_ZEND_STR_FILE,
+            &mut file,
+        );
+    };
+
+    let mut line = Zval::new();
+    // SAFETY: reads the executor globals only.
+    line.set_long(unsafe { zend_get_executed_lineno() });
+    // SAFETY: `object` is live.
+    unsafe {
+        write_property(
+            scope,
+            object,
+            _zend_known_string_id_ZEND_STR_LINE,
+            &mut line,
+        );
+    };
+
+    if has_frame {
+        let options = if ignore_args {
+            DEBUG_BACKTRACE_IGNORE_ARGS.cast_signed()
+        } else {
+            0
+        };
+        let mut trace = Zval::new();
+        // SAFETY: a frame is executing, and `trace` is an empty zval the engine
+        // overwrites with an array.
+        unsafe { zend_fetch_debug_backtrace(&raw mut trace, 0, options, 0) };
+        // SAFETY: `object` is live.
+        unsafe {
+            write_property(
+                scope,
+                object,
+                _zend_known_string_id_ZEND_STR_TRACE,
+                &mut trace,
+            );
+        };
+    }
+}
+
+/// `zend_update_property_ex` with `zend_std_write_property` in place of the
+/// `write_property` handler of the object.
+///
+/// # Safety
+///
+/// `object` is a live object.
+unsafe fn write_property(
+    scope: &ClassEntry,
+    object: &mut ZendObject,
+    name: _zend_known_string_id,
+    value: &mut Zval,
+) {
+    // SAFETY: the known strings are interned for the life of the process.
+    let name = unsafe { *zend_known_strings.add(name as usize) };
+    // SAFETY: the executor globals live as long as the process. `fake_scope`
+    // lets `scope` reach its private and protected properties, and is restored
+    // after the write, as `zend_update_property_ex` does. The standard handler
+    // copies `value` and adds a reference to it.
+    unsafe {
+        let eg = ext_php_rs_executor_globals();
+        let old_scope = (*eg).fake_scope;
+        (*eg).fake_scope = ptr::from_ref(scope).cast_mut();
+        zend_std_write_property(object, name, value, ptr::null_mut());
+        (*eg).fake_scope = old_scope;
+    }
 }
 
 #[cfg(feature = "embed")]

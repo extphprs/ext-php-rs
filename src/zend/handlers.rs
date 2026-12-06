@@ -231,7 +231,7 @@ impl ZendObjectHandlers {
     /// construction, so the engine frees it without calling `__destruct`.
     /// `free_obj` accepts the `None` backing.
     fn released_placeholder<T: RegisteredClass>() -> *mut ZendObject {
-        let empty = ZendClassObject::<T>::new_uninit(None);
+        let empty = ZendClassObject::<T>::new_bare(None, None);
         let raw = empty.into_raw();
         // SAFETY: `into_raw` yields a valid object the engine takes over, and
         // nothing else references it yet.

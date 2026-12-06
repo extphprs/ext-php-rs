@@ -551,6 +551,7 @@ pub const E_USER_DEPRECATED: u32 = 16384;
 pub const E_ALL: u32 = 30719;
 pub const E_CORE: u32 = 48;
 pub const E_FATAL_ERRORS: u32 = 4437;
+pub const DEBUG_BACKTRACE_IGNORE_ARGS: u32 = 2;
 pub const ZEND_LAZY_OBJECT_STRATEGY_PROXY: u32 = 1;
 pub const ZEND_LAZY_OBJECT_STRATEGY_GHOST: u32 = 2;
 pub const ZEND_LAZY_OBJECT_INITIALIZED: u32 = 4;
@@ -2601,6 +2602,12 @@ pub struct _zend_vm_stack {
     pub prev: zend_vm_stack,
 }
 unsafe extern "C" {
+    pub fn zend_get_executed_filename() -> *const ::std::os::raw::c_char;
+}
+unsafe extern "C" {
+    pub fn zend_get_executed_lineno() -> u32;
+}
+unsafe extern "C" {
     pub fn zend_get_executed_scope() -> *mut zend_class_entry;
 }
 unsafe extern "C" {
@@ -4071,6 +4078,14 @@ unsafe extern "C" {
         ce: *mut zend_class_entry,
         name: *mut zend_string,
     ) -> *mut zend_object;
+}
+unsafe extern "C" {
+    pub fn zend_fetch_debug_backtrace(
+        return_value: *mut zval,
+        skip_last: ::std::os::raw::c_int,
+        options: ::std::os::raw::c_int,
+        limit: ::std::os::raw::c_int,
+    );
 }
 unsafe extern "C" {
     pub static mut zend_ce_throwable: *mut zend_class_entry;
