@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.17.2](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.1...ext-php-rs-v0.17.2) - 2026-12-07
+
+### Fixed
+- *(class)* Fill `file`, `line` and `trace` of exceptions defined in Rust ([#875](https://github.com/extphprs/ext-php-rs/pull/875)) (by @ptondereau) [[#875](https://github.com/extphprs/ext-php-rs/issues/875)] 
+
+### Other
+- Limit the security policy to bugs exploitable from untrusted input ([#873](https://github.com/extphprs/ext-php-rs/pull/873)) (by @ptondereau) [[#873](https://github.com/extphprs/ext-php-rs/issues/873)] 
 ## [0.17.1](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.0...ext-php-rs-v0.17.1) - 2026-12-05
 
 ### Added
