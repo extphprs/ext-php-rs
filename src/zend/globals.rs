@@ -264,7 +264,7 @@ impl ExecutorGlobals {
         }
     }
 
-    /// Cancel a requested an interrupt of the PHP VM.
+    /// Cancel a requested interrupt of the PHP VM.
     pub fn cancel_interrupt(&mut self) {
         cfg_if::cfg_if! {
             if #[cfg(php82)] {
@@ -272,7 +272,7 @@ impl ExecutorGlobals {
                     zend_atomic_bool_store(&raw mut self.vm_interrupt, false);
                 }
             } else {
-                self.vm_interrupt = true;
+                self.vm_interrupt = false;
             }
         }
     }
