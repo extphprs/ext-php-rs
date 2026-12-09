@@ -59,7 +59,10 @@ use crate::{
         zend_function, zend_hash_str_find_ptr_lc, zend_object, zend_objects_new,
     },
     flags::DataType,
-    types::{ZendClassObject, ZendStr, Zval},
+    types::{
+        ZendClassObject, ZendStr, Zval,
+        zval::{DebugParent, fmt_nested},
+    },
     zend::{ClassEntry, ZendObjectHandlers, ce},
 };
 
@@ -752,19 +755,34 @@ unsafe impl ZBoxable for ZendObject {
 
 impl Debug for ZendObject {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut dbg = f.debug_struct(
-            self.get_class_name()
-                .unwrap_or_else(|_| "ZendObject".to_string())
-                .as_str(),
-        );
+        self.fmt_debug(f, None)
+    }
+}
 
-        if let Ok(props) = self.get_properties() {
-            for (key, val) in props {
-                dbg.field(key.to_string().as_str(), val);
+impl ZendObject {
+    pub(crate) fn fmt_debug(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        parent: Option<&DebugParent<'_>>,
+    ) -> std::fmt::Result {
+        fmt_nested(f, ptr::from_ref(self).cast(), parent, |f, parent| {
+            let mut dbg = f.debug_struct(
+                self.get_class_name()
+                    .unwrap_or_else(|_| "ZendObject".to_string())
+                    .as_str(),
+            );
+
+            if let Ok(props) = self.get_properties() {
+                for (key, val) in props {
+                    dbg.field(
+                        key.to_string().as_str(),
+                        &std::fmt::from_fn(|f| val.fmt_debug(f, Some(parent))),
+                    );
+                }
             }
-        }
 
-        dbg.finish()
+            dbg.finish()
+        })
     }
 }
 
