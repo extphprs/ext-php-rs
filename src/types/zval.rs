@@ -1292,8 +1292,38 @@ impl Zval {
     }
 }
 
+/// An array or object that `Debug` is formatting, and the ones that contain it.
+pub(crate) struct DebugParent<'a> {
+    ptr: *const c_void,
+    parent: Option<&'a DebugParent<'a>>,
+}
+
+/// Formats the array or object at `ptr` with `fmt`, or prints `*RECURSION*`
+/// like `var_dump` when it contains itself, since `Debug` would never end.
+pub(crate) fn fmt_nested(
+    f: &mut std::fmt::Formatter<'_>,
+    ptr: *const c_void,
+    parent: Option<&DebugParent<'_>>,
+    fmt: impl FnOnce(&mut std::fmt::Formatter<'_>, &DebugParent<'_>) -> std::fmt::Result,
+) -> std::fmt::Result {
+    if std::iter::successors(parent, |p| p.parent).any(|p| p.ptr == ptr) {
+        return f.write_str("*RECURSION*");
+    }
+    fmt(f, &DebugParent { ptr, parent })
+}
+
 impl Debug for Zval {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_debug(f, None)
+    }
+}
+
+impl Zval {
+    pub(crate) fn fmt_debug(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        parent: Option<&DebugParent<'_>>,
+    ) -> std::fmt::Result {
         let mut dbg = f.debug_struct("Zval");
         let ty = self.get_type();
         dbg.field("type", &ty);
@@ -1320,12 +1350,24 @@ impl Debug for Zval {
             DataType::Long => field!(self.long()),
             DataType::Double => field!(self.double()),
             DataType::String | DataType::Mixed | DataType::Callable => field!(self.string()),
-            DataType::Array => field!(self.array()),
-            DataType::Object(_) => field!(self.object()),
+            DataType::Array => field!(
+                self.array()
+                    .map(|ht| std::fmt::from_fn(move |f| ht.fmt_debug(f, parent)))
+            ),
+            DataType::Object(_) => field!(
+                self.object()
+                    .map(|obj| std::fmt::from_fn(move |f| obj.fmt_debug(f, parent)))
+            ),
             DataType::Resource => field!(self.resource()),
-            DataType::Reference => field!(self.reference()),
+            DataType::Reference => field!(
+                self.reference()
+                    .map(|zv| std::fmt::from_fn(move |f| zv.fmt_debug(f, parent)))
+            ),
             DataType::Bool => field!(self.bool()),
-            DataType::Indirect => field!(self.indirect()),
+            DataType::Indirect => field!(
+                self.indirect()
+                    .map(|zv| std::fmt::from_fn(move |f| zv.fmt_debug(f, parent)))
+            ),
             // SAFETY: We are not accessing the pointer.
             DataType::Ptr => field!(unsafe { self.ptr::<c_void>() }),
         };
@@ -2276,5 +2318,58 @@ mod tests {
             assert!(zv.binary::<u16>().is_none());
             assert!(zv.binary::<u32>().is_none());
         });
+    }
+
+    fn debug_of(code: &str) -> (String, String) {
+        Embed::run(|| {
+            let zval = Embed::eval(code).unwrap();
+            let inner = match zval.get_type() {
+                DataType::Array => format!("{:?}", zval.array().unwrap()),
+                _ => format!("{:?}", zval.object().unwrap()),
+            };
+            (format!("{zval:?}"), inner)
+        })
+    }
+
+    #[test]
+    fn debug_marks_an_array_that_contains_itself() {
+        let (zval, array) =
+            debug_of("(function () { $a = ['k' => 1]; $a[0] = &$a; return $a; })()");
+        assert_eq!(zval.matches("*RECURSION*").count(), 1, "{zval}");
+        assert_eq!(zval.matches("\"k\"").count(), 1, "{zval}");
+        assert_eq!(array.matches("*RECURSION*").count(), 1, "{array}");
+    }
+
+    #[test]
+    fn debug_marks_an_object_that_contains_itself() {
+        let (zval, object) =
+            debug_of("(function () { $o = new stdClass(); $o->self = $o; return $o; })()");
+        assert_eq!(zval.matches("*RECURSION*").count(), 1, "{zval}");
+        assert_eq!(object.matches("*RECURSION*").count(), 1, "{object}");
+    }
+
+    #[test]
+    fn debug_marks_a_cycle_through_an_array_and_an_object() {
+        let (zval, object) =
+            debug_of("(function () { $o = new stdClass(); $o->list = [$o]; return $o; })()");
+        assert_eq!(zval.matches("*RECURSION*").count(), 1, "{zval}");
+        assert_eq!(object.matches("*RECURSION*").count(), 1, "{object}");
+    }
+
+    #[test]
+    fn debug_prints_an_array_shared_by_siblings_in_full() {
+        let (zval, array) = debug_of("(function () { $x = ['k' => 1]; return [$x, $x]; })()");
+        assert!(!zval.contains("*RECURSION*"), "{zval}");
+        assert_eq!(zval.matches("\"k\"").count(), 2, "{zval}");
+        assert_eq!(array.matches("\"k\"").count(), 2, "{array}");
+    }
+
+    #[test]
+    fn debug_prints_an_object_shared_by_siblings_in_full() {
+        let (zval, array) =
+            debug_of("(function () { $o = new stdClass(); $o->k = 1; return [$o, $o]; })()");
+        assert!(!zval.contains("*RECURSION*"), "{zval}");
+        assert_eq!(zval.matches("k: ").count(), 2, "{zval}");
+        assert_eq!(array.matches("k: ").count(), 2, "{array}");
     }
 }

@@ -16,7 +16,10 @@ use crate::{
         zend_hash_update,
     },
     flags::{DataType, ZvalTypeFlags},
-    types::Zval,
+    types::{
+        Zval,
+        zval::{DebugParent, fmt_nested},
+    },
 };
 
 mod array_key;
@@ -832,9 +835,26 @@ unsafe impl ZBoxable for ZendHashTable {
 
 impl Debug for ZendHashTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_map()
-            .entries(self.into_iter().map(|(k, v)| (k.to_string(), v)))
-            .finish()
+        self.fmt_debug(f, None)
+    }
+}
+
+impl ZendHashTable {
+    pub(crate) fn fmt_debug(
+        &self,
+        f: &mut std::fmt::Formatter<'_>,
+        parent: Option<&DebugParent<'_>>,
+    ) -> std::fmt::Result {
+        fmt_nested(f, ptr::from_ref(self).cast(), parent, |f, parent| {
+            f.debug_map()
+                .entries(self.into_iter().map(|(k, v)| {
+                    (
+                        k.to_string(),
+                        std::fmt::from_fn(move |f| v.fmt_debug(f, Some(parent))),
+                    )
+                }))
+                .finish()
+        })
     }
 }
 
