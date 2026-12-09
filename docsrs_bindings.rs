@@ -4142,8 +4142,17 @@ unsafe extern "C" {
     pub fn zend_throw_exception_object(exception: *mut zval);
 }
 unsafe extern "C" {
+    pub fn zend_clear_exception();
+}
+unsafe extern "C" {
     pub static mut zend_throw_exception_hook:
         ::std::option::Option<unsafe extern "C" fn(ex: *mut zend_object)>;
+}
+unsafe extern "C" {
+    pub fn zend_is_unwind_exit(ex: *const zend_object) -> bool;
+}
+unsafe extern "C" {
+    pub fn zend_is_graceful_exit(ex: *const zend_object) -> bool;
 }
 unsafe extern "C" {
     pub fn zend_do_implement_interface(ce: *mut zend_class_entry, iface: *mut zend_class_entry);

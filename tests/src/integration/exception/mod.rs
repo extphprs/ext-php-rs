@@ -1,7 +1,11 @@
+use std::sync::OnceLock;
+
 use ext_php_rs::{
+    ffi,
+    flags::FunctionType,
     prelude::*,
-    types::{ZendCallable, Zval},
-    zend::ce,
+    types::{ZendCallable, ZendObject, Zval},
+    zend::{ExecuteData, ExecutorGlobals, ce},
 };
 
 #[php_class]
@@ -78,6 +82,69 @@ pub fn throw_over_pending_exception(call: ZendCallable) {
 }
 
 #[php_function]
+pub fn call_quietly(call: ZendCallable) -> bool {
+    if call.try_call(vec![]).is_ok() {
+        return true;
+    }
+    let exiting = ExecutorGlobals::get()
+        .exception()
+        .is_some_and(ZendObject::is_unwind_exit);
+    if !exiting {
+        ExecutorGlobals::clear_exception();
+    }
+    false
+}
+
+#[php_function]
+pub fn pending_exit_kind(call: ZendCallable, kind: &mut Zval) -> PhpResult<()> {
+    let _ = call.try_call(vec![]);
+    let name = match ExecutorGlobals::get().exception() {
+        None => "none",
+        Some(ex) if ex.is_unwind_exit() => "unwind",
+        #[cfg(php81)]
+        Some(ex) if ex.is_graceful_exit() => "graceful",
+        Some(_) => "exception",
+    };
+    kind.set_string(name, false)?;
+    Ok(())
+}
+
+type InterruptFunction = unsafe extern "C" fn(*mut ffi::zend_execute_data);
+
+static PREVIOUS_INTERRUPT: OnceLock<Option<InterruptFunction>> = OnceLock::new();
+
+unsafe extern "C" fn take_exception_on_interrupt(execute_data: *mut ffi::zend_execute_data) {
+    // SAFETY: the engine passes the frame that it interrupts, or null.
+    let in_user_code = unsafe { execute_data.as_ref() }
+        .and_then(ExecuteData::function)
+        .is_some_and(|function| matches!(function.function_type(), Ok(FunctionType::User)));
+    if in_user_code {
+        if let Ok(intdiv) = ZendCallable::try_from_name("intdiv") {
+            let _ = intdiv.try_call(vec![&1_i64, &0_i64]);
+        }
+        drop(ExecutorGlobals::take_exception());
+    } else {
+        ExecutorGlobals::get_mut().request_interrupt();
+    }
+    if let Some(Some(previous)) = PREVIOUS_INTERRUPT.get() {
+        // SAFETY: the engine passes the frame it would have passed to the
+        // handler that was installed before this one.
+        unsafe { previous(execute_data) };
+    }
+}
+
+#[php_function]
+pub fn request_interrupt_taking_exception() {
+    // SAFETY: the engine reads `zend_interrupt_function` only on this thread,
+    // between opcodes, so nothing reads it while it changes.
+    unsafe {
+        PREVIOUS_INTERRUPT.get_or_init(|| ffi::zend_interrupt_function);
+        ffi::zend_interrupt_function = Some(take_exception_on_interrupt);
+    }
+    ExecutorGlobals::get_mut().request_interrupt();
+}
+
+#[php_function]
 #[php(sensitive(password))]
 pub fn throw_with_password(user: String, password: String) -> PhpResult<()> {
     let _ = (user, password);
@@ -129,6 +196,9 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(throw_custom_exception))
         .function(wrap_function!(call_throwing_callable))
         .function(wrap_function!(throw_over_pending_exception))
+        .function(wrap_function!(call_quietly))
+        .function(wrap_function!(pending_exit_kind))
+        .function(wrap_function!(request_interrupt_taking_exception))
         .function(wrap_function!(throw_non_object))
         .function(wrap_function!(throw_interface_class))
         .function(wrap_function!(throw_nul_message))
@@ -139,5 +209,19 @@ mod tests {
     #[test]
     fn exception_works() {
         assert!(crate::integration::test::run_php("exception/exception.php"));
+    }
+
+    #[test]
+    fn take_exception_in_user_frame_resumes_it() {
+        assert!(crate::integration::test::run_php(
+            "exception/take_in_interrupt.php"
+        ));
+    }
+
+    #[test]
+    fn exit_stays_pending() {
+        let stderr = crate::integration::test::run_php_capturing_stderr("exception/exit.php");
+        assert!(stderr.contains("kind: 'unwind'"), "{stderr}");
+        assert!(!stderr.contains("after exit"), "{stderr}");
     }
 }

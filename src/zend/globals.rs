@@ -19,7 +19,7 @@ use crate::ffi::{
     ext_php_rs_compiler_globals, ext_php_rs_executor_globals, ext_php_rs_file_globals,
     ext_php_rs_process_globals, ext_php_rs_sapi_globals, ext_php_rs_sapi_module, php_core_globals,
     php_file_globals, sapi_globals_struct, sapi_header_struct, sapi_headers_struct,
-    sapi_request_info, zend_ini_entry, zend_is_auto_global,
+    sapi_request_info, zend_clear_exception, zend_ini_entry, zend_is_auto_global,
 };
 #[cfg(not(php81))]
 use crate::ffi::{_zend_hash_find_known_hash, _zend_string};
@@ -167,31 +167,42 @@ impl ExecutorGlobals {
     /// Attempts to extract the last PHP exception captured by the interpreter.
     /// Returned inside a [`ZBox`].
     ///
-    /// This function requires the executor globals to be mutably held, which
-    /// could lead to a deadlock if the globals are already borrowed immutably
-    /// or mutably.
+    /// The engine forgets the exception as [`clear_exception`](Self::clear_exception)
+    /// does, and the caller owns it.
+    ///
+    /// This function reads the executor globals, which could lead to a
+    /// deadlock if the globals are already borrowed mutably.
     #[must_use]
     pub fn take_exception() -> Option<ZBox<ZendObject>> {
-        {
-            // This avoid a write lock if there is no exception.
-            if Self::get().exception.is_null() {
-                return None;
-            }
-        }
-
-        let mut globals = Self::get_mut();
-
-        let mut exception_ptr = std::ptr::null_mut();
-        std::mem::swap(&mut exception_ptr, &mut globals.exception);
-
-        // SAFETY: `as_mut` checks for null.
-        Some(unsafe { ZBox::from_raw(exception_ptr.as_mut()?) })
+        let exception = Self::get().exception;
+        // SAFETY: `EG(exception)` is null or a live object that the engine owns.
+        let exception = unsafe { exception.as_mut() }?;
+        exception.add_ref();
+        Self::clear_exception();
+        // SAFETY: `zend_clear_exception` released the reference of the engine,
+        // so the box owns the one added above.
+        Some(unsafe { ZBox::from_raw(exception) })
     }
 
     /// Checks if the executor globals contain an exception.
     #[must_use]
     pub fn has_exception() -> bool {
         !Self::get().exception.is_null()
+    }
+
+    /// Discards the pending exception, as `zend_clear_exception()` does.
+    ///
+    /// Does nothing when no exception is pending. An `exit()` is also pending
+    /// as an object: check [`ZendObject::is_unwind_exit`] first, so that the
+    /// request still ends.
+    ///
+    /// The destructor of the exception can run PHP code. Do not hold an
+    /// executor globals guard across this call.
+    pub fn clear_exception() {
+        // SAFETY: `zend_clear_exception` returns early when no exception is
+        // pending. Otherwise it releases the exception and gives the current
+        // frame back the opline that the engine saved when it threw.
+        unsafe { zend_clear_exception() };
     }
 
     /// Borrows the pending exception without taking ownership of it.
@@ -253,7 +264,7 @@ impl ExecutorGlobals {
         }
     }
 
-    /// Cancel a requested an interrupt of the PHP VM.
+    /// Cancel a requested interrupt of the PHP VM.
     pub fn cancel_interrupt(&mut self) {
         cfg_if::cfg_if! {
             if #[cfg(php82)] {
@@ -261,7 +272,7 @@ impl ExecutorGlobals {
                     zend_atomic_bool_store(&raw mut self.vm_interrupt, false);
                 }
             } else {
-                self.vm_interrupt = true;
+                self.vm_interrupt = false;
             }
         }
     }
