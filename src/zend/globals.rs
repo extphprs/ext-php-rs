@@ -167,25 +167,21 @@ impl ExecutorGlobals {
     /// Attempts to extract the last PHP exception captured by the interpreter.
     /// Returned inside a [`ZBox`].
     ///
-    /// This function requires the executor globals to be mutably held, which
-    /// could lead to a deadlock if the globals are already borrowed immutably
-    /// or mutably.
+    /// The engine forgets the exception as [`clear_exception`](Self::clear_exception)
+    /// does, and the caller owns it.
+    ///
+    /// This function reads the executor globals, which could lead to a
+    /// deadlock if the globals are already borrowed mutably.
     #[must_use]
     pub fn take_exception() -> Option<ZBox<ZendObject>> {
-        {
-            // This avoid a write lock if there is no exception.
-            if Self::get().exception.is_null() {
-                return None;
-            }
-        }
-
-        let mut globals = Self::get_mut();
-
-        let mut exception_ptr = std::ptr::null_mut();
-        std::mem::swap(&mut exception_ptr, &mut globals.exception);
-
-        // SAFETY: `as_mut` checks for null.
-        Some(unsafe { ZBox::from_raw(exception_ptr.as_mut()?) })
+        let exception = Self::get().exception;
+        // SAFETY: `EG(exception)` is null or a live object that the engine owns.
+        let exception = unsafe { exception.as_mut() }?;
+        exception.add_ref();
+        Self::clear_exception();
+        // SAFETY: `zend_clear_exception` released the reference of the engine,
+        // so the box owns the one added above.
+        Some(unsafe { ZBox::from_raw(exception) })
     }
 
     /// Checks if the executor globals contain an exception.
