@@ -19,7 +19,7 @@ use crate::ffi::{
     ext_php_rs_compiler_globals, ext_php_rs_executor_globals, ext_php_rs_file_globals,
     ext_php_rs_process_globals, ext_php_rs_sapi_globals, ext_php_rs_sapi_module, php_core_globals,
     php_file_globals, sapi_globals_struct, sapi_header_struct, sapi_headers_struct,
-    sapi_request_info, zend_ini_entry, zend_is_auto_global,
+    sapi_request_info, zend_clear_exception, zend_ini_entry, zend_is_auto_global,
 };
 #[cfg(not(php81))]
 use crate::ffi::{_zend_hash_find_known_hash, _zend_string};
@@ -192,6 +192,21 @@ impl ExecutorGlobals {
     #[must_use]
     pub fn has_exception() -> bool {
         !Self::get().exception.is_null()
+    }
+
+    /// Discards the pending exception, as `zend_clear_exception()` does.
+    ///
+    /// Does nothing when no exception is pending. An `exit()` is also pending
+    /// as an object: check [`ZendObject::is_unwind_exit`] first, so that the
+    /// request still ends.
+    ///
+    /// The destructor of the exception can run PHP code. Do not hold an
+    /// executor globals guard across this call.
+    pub fn clear_exception() {
+        // SAFETY: `zend_clear_exception` returns early when no exception is
+        // pending. Otherwise it releases the exception and gives the current
+        // frame back the opline that the engine saved when it threw.
+        unsafe { zend_clear_exception() };
     }
 
     /// Borrows the pending exception without taking ownership of it.

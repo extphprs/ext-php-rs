@@ -18,6 +18,16 @@ function new_exceptions(): array
     return [new \Exception(), new \Test\TestNewException(), new PhpSubException()];
 }
 
+final class DestructedException extends \Exception
+{
+    public static bool $destroyed = false;
+
+    public function __destruct()
+    {
+        self::$destroyed = true;
+    }
+}
+
 assert_exception_thrown(fn() => throw_default_exception(), \Exception::class);
 
 try {
@@ -102,6 +112,30 @@ try {
     assert($e instanceof \RangeException, get_class($e));
     assert('first' === $e->getMessage(), $e->getMessage());
 }
+
+assert(call_quietly(static fn() => 1) === true);
+assert(call_quietly(static fn() => throw new \LogicException('quiet')) === false);
+assert(call_quietly(static fn() => throw new DestructedException()) === false);
+assert(DestructedException::$destroyed, 'clear_exception should release the exception');
+
+$kind = null;
+pending_exit_kind(static fn() => null, $kind);
+assert('none' === $kind, (string) $kind);
+
+try {
+    pending_exit_kind(static fn() => throw new \RuntimeException('kept'), $kind);
+    assert(false, 'the exception should have propagated');
+} catch (\RuntimeException $e) {
+    assert('kept' === $e->getMessage(), $e->getMessage());
+}
+assert('exception' === $kind, (string) $kind);
+
+$fiber = new \Fiber(static function () use (&$kind): void {
+    pending_exit_kind(\Fiber::suspend(...), $kind);
+});
+$fiber->start();
+$fiber = null;
+assert('graceful' === $kind, (string) $kind);
 
 try {
     throw_non_object();

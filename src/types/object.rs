@@ -56,7 +56,8 @@ use crate::{
     ffi::{
         HashTable, ZEND_ISEMPTY, ZEND_PROPERTY_EXISTS, ZEND_PROPERTY_ISSET,
         ext_php_rs_zend_object_release, object_properties_init, zend_call_known_function,
-        zend_function, zend_hash_str_find_ptr_lc, zend_object, zend_objects_new,
+        zend_function, zend_hash_str_find_ptr_lc, zend_is_unwind_exit, zend_object,
+        zend_objects_new,
     },
     flags::DataType,
     types::{
@@ -66,6 +67,8 @@ use crate::{
     zend::{ClassEntry, ZendObjectHandlers, ce},
 };
 
+#[cfg(php81)]
+use crate::ffi::zend_is_graceful_exit;
 #[cfg(php84)]
 use crate::ffi::{zend_lazy_object_init, zend_lazy_object_mark_as_initialized};
 
@@ -247,6 +250,31 @@ impl ZendObject {
     #[must_use]
     pub fn is_traversable(&self) -> bool {
         self.instance_of(ce::traversable())
+    }
+
+    /// Returns whether this object is the `UnwindExit` that the engine throws
+    /// to end the request, for example on `exit()`.
+    ///
+    /// It is not a PHP exception. Leave it pending, so that the request ends.
+    #[must_use]
+    pub fn is_unwind_exit(&self) -> bool {
+        // SAFETY: `zend_is_unwind_exit` only compares the class entry pointer of
+        // the object, which `&self` keeps alive.
+        unsafe { zend_is_unwind_exit(self) }
+    }
+
+    /// Returns whether this object is the `GracefulExit` that the engine throws
+    /// into a suspended fiber to destroy it.
+    ///
+    /// It is not a PHP exception. Leave it pending, so that the fiber unwinds.
+    ///
+    /// This is a PHP 8.1+ feature.
+    #[cfg(php81)]
+    #[must_use]
+    pub fn is_graceful_exit(&self) -> bool {
+        // SAFETY: `zend_is_graceful_exit` only compares the class entry pointer
+        // of the object, which `&self` keeps alive.
+        unsafe { zend_is_graceful_exit(self) }
     }
 
     /// Tries to call a method on the object.

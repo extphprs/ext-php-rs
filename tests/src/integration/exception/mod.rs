@@ -1,7 +1,7 @@
 use ext_php_rs::{
     prelude::*,
-    types::{ZendCallable, Zval},
-    zend::ce,
+    types::{ZendCallable, ZendObject, Zval},
+    zend::{ExecutorGlobals, ce},
 };
 
 #[php_class]
@@ -78,6 +78,34 @@ pub fn throw_over_pending_exception(call: ZendCallable) {
 }
 
 #[php_function]
+pub fn call_quietly(call: ZendCallable) -> bool {
+    if call.try_call(vec![]).is_ok() {
+        return true;
+    }
+    let exiting = ExecutorGlobals::get()
+        .exception()
+        .is_some_and(ZendObject::is_unwind_exit);
+    if !exiting {
+        ExecutorGlobals::clear_exception();
+    }
+    false
+}
+
+#[php_function]
+pub fn pending_exit_kind(call: ZendCallable, kind: &mut Zval) -> PhpResult<()> {
+    let _ = call.try_call(vec![]);
+    let name = match ExecutorGlobals::get().exception() {
+        None => "none",
+        Some(ex) if ex.is_unwind_exit() => "unwind",
+        #[cfg(php81)]
+        Some(ex) if ex.is_graceful_exit() => "graceful",
+        Some(_) => "exception",
+    };
+    kind.set_string(name, false)?;
+    Ok(())
+}
+
+#[php_function]
 #[php(sensitive(password))]
 pub fn throw_with_password(user: String, password: String) -> PhpResult<()> {
     let _ = (user, password);
@@ -129,6 +157,8 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(throw_custom_exception))
         .function(wrap_function!(call_throwing_callable))
         .function(wrap_function!(throw_over_pending_exception))
+        .function(wrap_function!(call_quietly))
+        .function(wrap_function!(pending_exit_kind))
         .function(wrap_function!(throw_non_object))
         .function(wrap_function!(throw_interface_class))
         .function(wrap_function!(throw_nul_message))
@@ -139,5 +169,12 @@ mod tests {
     #[test]
     fn exception_works() {
         assert!(crate::integration::test::run_php("exception/exception.php"));
+    }
+
+    #[test]
+    fn exit_stays_pending() {
+        let stderr = crate::integration::test::run_php_capturing_stderr("exception/exit.php");
+        assert!(stderr.contains("kind: 'unwind'"), "{stderr}");
+        assert!(!stderr.contains("after exit"), "{stderr}");
     }
 }

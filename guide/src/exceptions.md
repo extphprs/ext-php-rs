@@ -67,6 +67,54 @@ pub fn module(module: ModuleBuilder) -> ModuleBuilder {
 # fn main() {}
 ```
 
+## Exits
+
+`exit()` also leaves an object pending, an `UnwindExit`. When the engine
+destroys a suspended fiber, it throws a `GracefulExit` into the fiber
+(PHP 8.1+). These objects are not exceptions. Leave them pending, so that the
+request or the fiber ends. Use `ZendObject::is_unwind_exit()` and
+`ZendObject::is_graceful_exit()` to find them.
+
+`ExecutorGlobals::clear_exception()` discards the pending exception and
+releases it. The destructor of the exception can run PHP code. Do not hold an
+`ExecutorGlobals` guard across the call.
+
+```rust,no_run
+# #![cfg_attr(windows, feature(abi_vectorcall))]
+# extern crate ext_php_rs;
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ZendCallable, ZendObject};
+use ext_php_rs::zend::ExecutorGlobals;
+
+#[php_function]
+pub fn call_quietly(call: ZendCallable) -> bool {
+    if call.try_call(vec![]).is_ok() {
+        return true;
+    }
+    let exiting = ExecutorGlobals::get()
+        .exception()
+        .is_some_and(ZendObject::is_unwind_exit);
+    if !exiting {
+        ExecutorGlobals::clear_exception();
+    }
+    false
+}
+
+#[php_module]
+pub fn module(module: ModuleBuilder) -> ModuleBuilder {
+    module.function(wrap_function!(call_quietly))
+}
+# fn main() {}
+```
+
+```php
+<?php
+
+var_dump(call_quietly(fn() => 1));                     // bool(true)
+var_dump(call_quietly(fn() => throw new Exception())); // bool(false)
+call_quietly(fn() => exit(3));                         // the script stops with status 3
+```
+
 ## Exception classes
 
 A `#[php_class]` can extend `Exception` or `Error`. Its objects get the file,
