@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## [0.17.3](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.2...ext-php-rs-v0.17.3) - 2026-12-10
+
+### Added
+- *(zend)* Detect exits and clear the pending exception from Rust ([#880](https://github.com/extphprs/ext-php-rs/pull/880)) (by @ptondereau) [[#880](https://github.com/extphprs/ext-php-rs/issues/880)] 
+
+### Fixed
+- *(zval)* Stop `Debug` at arrays and objects that contain themselves ([#877](https://github.com/extphprs/ext-php-rs/pull/877)) (by @ptondereau) [[#877](https://github.com/extphprs/ext-php-rs/issues/877)] 
 ## [0.17.2](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.1...ext-php-rs-v0.17.2) - 2026-12-07
 
 ### Fixed
