@@ -1418,6 +1418,7 @@ fn php_enum_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 ///
 ///     }
 /// }
+///
 /// ```
 ///
 /// ## Interface Inheritance
