@@ -2,16 +2,11 @@
 #![allow(clippy::must_use_candidate)]
 use crate::{ffi::_zend_execute_data, types::Zval, zend::ModuleEntry};
 
-/// Dummy function for testing
-#[cfg(not(windows))]
-pub extern "C" fn test_function(_: &mut _zend_execute_data, _: &mut Zval) {
-    // Dummy function for testing
-}
-
-/// Dummy function for testing on windows
-#[cfg(windows)]
-pub extern "vectorcall" fn test_function(_: &mut _zend_execute_data, _: &mut Zval) {
-    // Dummy function for testing
+crate::zend_fastcall! {
+    /// Dummy function for testing
+    pub extern "C" fn test_function(_: &mut _zend_execute_data, _: &mut Zval) {
+        // Dummy function for testing
+    }
 }
 
 /// Dummy function for testing
