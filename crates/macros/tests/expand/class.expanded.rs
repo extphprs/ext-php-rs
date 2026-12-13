@@ -156,6 +156,17 @@ impl MyClass {
     }
     pub fn plain(&self) {}
 }
+const _: () = if !!::ext_php_rs::internal::class::is_readonly_class(
+    <MyClass as ::ext_php_rs::class::RegisteredClass>::FLAGS,
+) {
+    {
+        ::core::panicking::panic_fmt(
+            format_args!(
+                "A readonly class cannot have a `#[php(setter)]`: all its properties are readonly.",
+            ),
+        );
+    }
+};
 impl ::ext_php_rs::internal::class::PhpClassImpl<MyClass>
 for ::ext_php_rs::internal::class::PhpClassImplCollector<MyClass> {
     fn get_methods(

@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: A readonly class cannot have a `#[php(setter)]`: all its properties are readonly.
+ --> tests/ui/php_impl_setter_readonly_class.rs:9:1
+  |
+9 | #[php_impl]
+  | ^^^^^^^^^^^ evaluation of `_` failed here

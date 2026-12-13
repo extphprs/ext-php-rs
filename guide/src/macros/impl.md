@@ -243,6 +243,13 @@ One method cannot be both a getter and a setter. A property cannot have two
 getters or two setters. The getter and the setter of one property must have the
 same visibility. Each of these cases is a compile error.
 
+A readonly class cannot have a setter, because all its properties are readonly.
+A `#[php(setter)]` method on a readonly class is a compile error:
+
+```text
+A readonly class cannot have a `#[php(setter)]`: all its properties are readonly.
+```
+
 A method property cannot have the same name as a `#[php(prop)]` field of the
 struct. The two macros are expanded separately, so this is not a compile error.
 The extension fails to load with this error:
