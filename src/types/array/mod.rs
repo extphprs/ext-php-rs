@@ -17,7 +17,7 @@ use crate::{
     },
     flags::{DataType, ZvalTypeFlags},
     types::{
-        Zval,
+        ZendLong, Zval,
         zval::{DebugParent, fmt_nested},
     },
 };
@@ -305,7 +305,7 @@ impl ZendHashTable {
     /// assert_eq!(ht.get_index(0).and_then(|zv| zv.long()), Some(100));
     /// ```
     #[must_use]
-    pub fn get_index(&self, key: i64) -> Option<&Zval> {
+    pub fn get_index(&self, key: ZendLong) -> Option<&Zval> {
         #[allow(clippy::cast_sign_loss)]
         unsafe {
             zend_hash_index_find(self, key as zend_ulong).as_ref()
@@ -354,7 +354,7 @@ impl ZendHashTable {
     /// first.set_long(200);
     /// ```
     #[must_use]
-    pub fn get_index_mut(&mut self, key: i64) -> Option<&mut Zval> {
+    pub fn get_index_mut(&mut self, key: ZendLong) -> Option<&mut Zval> {
         unsafe {
             #[allow(clippy::cast_sign_loss)]
             zend_hash_index_find(self, key as zend_ulong).as_mut()
@@ -432,7 +432,7 @@ impl ZendHashTable {
     /// assert_eq!(ht.remove_index(0).and_then(|v| v.string()), Some("hello".to_string()));
     /// assert_eq!(ht.len(), 0);
     /// ```
-    pub fn remove_index(&mut self, key: i64) -> Option<Zval> {
+    pub fn remove_index(&mut self, key: ZendLong) -> Option<Zval> {
         let removed = self.get(key).map(removed_value);
         let result = unsafe {
             #[allow(clippy::cast_sign_loss)]
@@ -541,7 +541,7 @@ impl ZendHashTable {
     /// ht.insert_at_index(0, "C"); // notice overriding index 0
     /// assert_eq!(ht.len(), 2);
     /// ```
-    pub fn insert_at_index<V>(&mut self, key: i64, val: V) -> Result<()>
+    pub fn insert_at_index<V>(&mut self, key: ZendLong, val: V) -> Result<()>
     where
         V: IntoZval,
     {
@@ -627,7 +627,7 @@ impl ZendHashTable {
     ///
     /// # Panics
     ///
-    /// Panics if the number of elements in the hashtable exceeds `i64::MAX`.
+    /// Panics if the number of elements in the hashtable exceeds `ZendLong::MAX`.
     ///
     /// # Example
     ///
@@ -647,13 +647,12 @@ impl ZendHashTable {
     #[must_use]
     #[expect(
         clippy::expect_used,
-        reason = "a hash table cannot hold more than i64::MAX elements"
+        reason = "a hash table cannot hold more than ZendLong::MAX elements"
     )]
     pub fn has_sequential_keys(&self) -> bool {
-        !self
-            .into_iter()
-            .enumerate()
-            .any(|(i, (k, _))| ArrayKey::Long(i64::try_from(i).expect("Integer overflow")) != k)
+        !self.into_iter().enumerate().any(|(i, (k, _))| {
+            ArrayKey::Long(ZendLong::try_from(i).expect("Integer overflow")) != k
+        })
     }
 
     /// Returns an iterator over the values contained inside the hashtable, as
@@ -1105,7 +1104,7 @@ mod tests {
         assert_eq!(predicates, Some((false, false)));
     }
 
-    fn reversed(ht: &ZendHashTable) -> Vec<(String, Option<i64>)> {
+    fn reversed(ht: &ZendHashTable) -> Vec<(String, Option<ZendLong>)> {
         ht.iter()
             .rev()
             .map(|(key, value)| (key.to_string(), value.long()))

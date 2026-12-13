@@ -13,7 +13,7 @@ use crate::{
         zend_hash_get_current_key_zval_ex, zend_hash_internal_pointer_end_ex,
         zend_hash_move_backwards_ex, zend_hash_move_forward_ex,
     },
-    types::Zval,
+    types::{ZendLong, Zval},
 };
 
 #[cfg(php85)]
@@ -22,8 +22,8 @@ use crate::ffi::zend_hash_key_type_HASH_KEY_NON_EXISTENT;
 /// Immutable iterator upon a reference to a hashtable.
 pub struct Iter<'a> {
     ht: &'a ZendHashTable,
-    current_num: i64,
-    end_num: i64,
+    current_num: ZendLong,
+    end_num: ZendLong,
     pos: HashPosition,
     end_pos: HashPosition,
 }
@@ -37,14 +37,14 @@ impl<'a> Iter<'a> {
     ///
     /// # Panics
     ///
-    /// Panics if the hashtable length exceeds `i64::MAX`.
+    /// Panics if the hashtable length exceeds `ZendLong::MAX`.
     #[must_use]
     #[expect(
         clippy::expect_used,
-        reason = "a hash table cannot hold more than i64::MAX elements"
+        reason = "a hash table cannot hold more than ZendLong::MAX elements"
     )]
     pub fn new(ht: &'a ZendHashTable) -> Self {
-        let end_num: i64 = ht
+        let end_num: ZendLong = ht
             .len()
             .try_into()
             .expect("Integer overflow in hashtable length");
@@ -313,7 +313,7 @@ impl FromIterator<(i64, Zval)> for ZBox<ZendHashTable> {
         for (key, val) in iter {
             // Inserting a zval cannot fail, as `push` only returns `Err` if converting
             // `val` to a zval fails.
-            let _ = ht.insert_at_index(key, val);
+            let _ = ht.insert(key, val);
         }
         ht
     }

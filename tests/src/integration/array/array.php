@@ -190,3 +190,12 @@ assert(null === test_array_remove($fruits, 'missing'));
 $colours = ['red', 'green'];
 assert('red' === test_array_remove_index($colours, 0));
 assert(null === test_array_remove_index($colours, 9));
+
+$wide = test_array_wide_keys();
+assert(count($wide) === 2, 'a key beyond the PHP int range must not overwrite index 0');
+assert($wide[0] === 'zero');
+assert($wide['4294967296'] === 'wide');
+
+$numeric = ['4294967296' => 'wide', 0 => 'zero'];
+assert('wide' === test_array_remove($numeric, '4294967296'));
+assert($numeric === [0 => 'zero']);
