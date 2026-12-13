@@ -601,6 +601,13 @@ jobs:
       matrix:
         php: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
         phpts: [cli, zts]
+        exclude:
+          - php: "8.6"
+            phpts: cli
+        include:
+          # docker-library's 8.6 images are ZTS by default, NTS has a -nts tag.
+          - php: "8.6"
+            phpts: nts
     env:
       CARGO_TERM_COLOR: always
       IMAGE: extphprs/ext-php-rs:i386-${{ matrix.php }}-${{ matrix.phpts }}
