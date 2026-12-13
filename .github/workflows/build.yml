@@ -594,6 +594,48 @@ jobs:
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/.lsan-suppressions.txt
         run: cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p ext-php-rs --lib --test module_tests --features embed,closure,anyhow,observer
 
+  build-i386:
+    name: i386 / ${{ matrix.php }} / ${{ matrix.phpts }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
+        phpts: [cli, zts]
+    env:
+      CARGO_TERM_COLOR: always
+      IMAGE: extphprs/ext-php-rs:i386-${{ matrix.php }}-${{ matrix.phpts }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Setup DockerX
+        uses: docker/setup-buildx-action@v4
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .github/action/i386
+          file: .github/action/i386/Dockerfile
+          tags: ${{ env.IMAGE }}
+          push: false
+          load: true
+          platforms: linux/386
+          build-args: |
+            PHP_VERSION=${{ matrix.php }}
+            TS=${{ matrix.phpts }}
+      - name: Build
+        run: |
+          docker run --platform linux/386 \
+            -v $(pwd):/workspace \
+            -w /workspace \
+            $IMAGE \
+            build --release --features closure,anyhow,runtime,observer --workspace
+      - name: Run tests
+        run: |
+          docker run --platform linux/386 \
+            -v $(pwd):/workspace \
+            -w /workspace \
+            $IMAGE \
+            test --workspace --release --features closure,anyhow,runtime,observer --no-fail-fast
+
   build-musl:
     name: musl / ${{ matrix.php }} / ${{ matrix.phpts[1] }}
     runs-on: ubuntu-latest
