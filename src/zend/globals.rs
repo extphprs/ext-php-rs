@@ -704,8 +704,9 @@ impl SapiRequestInfo {
 
     /// Get the content length.
     #[must_use]
+    #[allow(clippy::useless_conversion, reason = "ZendLong is i32 on 32-bit PHP")]
     pub fn content_length(&self) -> i64 {
-        self.content_length
+        i64::from(self.content_length)
     }
 
     /// Get the path info.

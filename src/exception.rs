@@ -13,7 +13,7 @@ use crate::{
         zend_std_write_property, zend_throw_exception, zend_throw_exception_object,
     },
     flags::ClassFlags,
-    types::{ZendObject, ZendStr, Zval},
+    types::{ZendLong, ZendObject, ZendStr, Zval},
     zend::{ClassEntry, ExecutorGlobals, ce},
 };
 
@@ -232,12 +232,14 @@ fn throw_zend_str(ex: &ClassEntry, code: i32, message: &ZendStr) -> Result<()> {
     }
 
     let message_ptr = message.as_c_str()?.as_ptr();
+    #[allow(clippy::useless_conversion, reason = "ZendLong is i32 on 32-bit PHP")]
+    let code = code.into();
 
     // SAFETY: We are given a reference to a `ClassEntry` therefore when we cast it
     // to a pointer it will be valid. `message` is NUL-terminated and outlives the
     // call; if the engine bails out here the Zend allocator reclaims it at request
     // shutdown, as php-src does for its own copy of the message.
-    unsafe { zend_throw_exception(ptr::from_ref(ex).cast_mut(), message_ptr, code.into()) };
+    unsafe { zend_throw_exception(ptr::from_ref(ex).cast_mut(), message_ptr, code) };
     Ok(())
 }
 
@@ -335,9 +337,15 @@ pub(crate) unsafe fn init_throwable(object: &mut ZendObject) {
         );
     };
 
-    let mut line = Zval::new();
     // SAFETY: reads the executor globals only.
-    line.set_long(unsafe { zend_get_executed_lineno() });
+    let lineno = unsafe { zend_get_executed_lineno() };
+    #[allow(
+        clippy::unnecessary_fallible_conversions,
+        reason = "ZendLong is i32 on 32-bit PHP"
+    )]
+    let lineno = ZendLong::try_from(lineno).unwrap_or(ZendLong::MAX);
+    let mut line = Zval::new();
+    line.set_long(lineno);
     // SAFETY: `object` is live.
     unsafe {
         write_property(

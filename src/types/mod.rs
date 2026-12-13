@@ -46,7 +46,8 @@ impl FromZval<'_> for f64 {
 
     #[allow(
         clippy::cast_precision_loss,
-        reason = "PHP casts an int given for a float parameter the same way"
+        clippy::cast_lossless,
+        reason = "PHP casts an int given for a float parameter the same way, ZendLong is i32 on 32-bit PHP"
     )]
     fn from_zval(zval: &Zval) -> Option<Self> {
         zval.double().or_else(|| zval.long().map(|v| v as f64))

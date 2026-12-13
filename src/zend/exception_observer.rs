@@ -159,6 +159,7 @@ unsafe fn read_exception_property(exception: *mut ffi::zend_object, name: &str) 
 /// # Safety
 ///
 /// `exception` must be a valid pointer to a `zend_object`.
+#[allow(clippy::useless_conversion, reason = "ZendLong is i32 on 32-bit PHP")]
 unsafe fn read_exception_property_long(exception: *mut ffi::zend_object, name: &str) -> i64 {
     let ce = unsafe { (*exception).ce };
     if ce.is_null() {
@@ -189,7 +190,7 @@ unsafe fn read_exception_property_long(exception: *mut ffi::zend_object, name: &
     let type_info = unsafe { prop_ref.u1.type_info };
 
     if (type_info & 0xFF) == ffi::IS_LONG {
-        unsafe { prop_ref.value.lval }
+        i64::from(unsafe { prop_ref.value.lval })
     } else {
         0
     }
