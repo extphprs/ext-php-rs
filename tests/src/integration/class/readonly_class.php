@@ -1,25 +1,36 @@
 <?php
 
-$object = new TestReadonlyProps(1, 'one');
-assert($object->count === 1);
-assert($object->label === 'one');
+foreach ([TestReadonlyProps::class, TestReadonlyFlagProps::class] as $class) {
+    $object = new $class(1, 'one');
+    assert($object->count === 1);
+    assert($object->label === 'one');
 
-foreach (['count' => 2, 'label' => 'two'] as $name => $value) {
+    foreach (['count' => 2, 'label' => 'two'] as $name => $value) {
+        try {
+            $object->{$name} = $value;
+            assert(false, "{$class}::\${$name} must not be writable");
+        } catch (Exception $e) {
+            assert($e->getMessage() === 'No setter available for this property.', $e->getMessage());
+        }
+    }
+    assert($object->count === 1, 'a property of a readonly class keeps its value');
+    assert($object->label === 'one', 'a property of a readonly class keeps its value');
+
     try {
-        $object->{$name} = $value;
-        assert(false, "{$name} must not be writable");
-    } catch (Exception $e) {
-        assert($e->getMessage() === 'No setter available for this property.', $e->getMessage());
+        $object->extra = 1;
+        assert(false, 'a readonly class must refuse dynamic properties');
+    } catch (Error $e) {
+        assert($e->getMessage() === "Cannot create dynamic property {$class}::\$extra", $e->getMessage());
     }
 }
-assert($object->count === 1, 'a property of a readonly class keeps its value');
-assert($object->label === 'one', 'a property of a readonly class keeps its value');
 
+$object = new TestReadonlyProps(1, 'one');
+assert($object->double === 2, 'a getter works on a readonly class');
 try {
-    $object->extra = 1;
-    assert(false, 'a readonly class must refuse dynamic properties');
-} catch (Error $e) {
-    assert($e->getMessage() === 'Cannot create dynamic property TestReadonlyProps::$extra', $e->getMessage());
+    $object->double = 4;
+    assert(false, 'a getter without a setter must not be writable');
+} catch (Exception $e) {
+    assert($e->getMessage() === 'No setter available for this property.', $e->getMessage());
 }
 
 // A readonly PHP subclass cannot write the Rust properties either.

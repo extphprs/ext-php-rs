@@ -509,6 +509,19 @@ impl<'a> ParsedImpl<'a> {
             quote! {}
         };
 
+        let setter_check = if self.properties.iter().any(|group| group.setter.is_some()) {
+            quote! {
+                const _: () = assert!(
+                    !::ext_php_rs::internal::class::is_readonly_class(
+                        <#path as ::ext_php_rs::class::RegisteredClass>::FLAGS
+                    ),
+                    "A readonly class cannot have a `#[php(setter)]`: all its properties are readonly."
+                );
+            }
+        } else {
+            quote! {}
+        };
+
         // Generate static PropertyDescriptor entries for method properties.
         // Each getter/setter pair gets wrapper fn pointers and a descriptor.
         let method_prop_data: Vec<(Vec<TokenStream>, TokenStream)> = self
@@ -647,6 +660,7 @@ impl<'a> ParsedImpl<'a> {
 
         quote! {
             #abstract_check
+            #setter_check
 
             impl ::ext_php_rs::internal::class::PhpClassImpl<#path>
                 for ::ext_php_rs::internal::class::PhpClassImplCollector<#path>

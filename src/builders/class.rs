@@ -20,6 +20,7 @@ use crate::{
         zend_register_internal_class_ex, zend_register_internal_interface,
     },
     flags::{ClassFlags, ConstantFlags, DataType, MethodFlags, PropertyFlags},
+    internal::class::is_readonly_class,
     types::{ZendClassObject, ZendObject, ZendStr, Zval},
     zend::function::{SensitiveParameters, mark_sensitive},
     zend::{ClassEntry, CompilerGlobals, ExecuteData, ExecutorGlobals, FunctionEntry, ZendType},
@@ -301,8 +302,7 @@ impl ClassBuilder {
     ///   a readonly class also refuses dynamic properties.
     pub fn flags(mut self, flags: ClassFlags) -> Self {
         self.ce.ce_flags = flags.bits();
-        #[cfg(php82)]
-        if flags.contains(ClassFlags::ReadonlyClass) {
+        if is_readonly_class(flags) {
             self.ce.ce_flags |= ClassFlags::NoDynamicProperties.bits();
         }
         self
@@ -471,10 +471,7 @@ impl ClassBuilder {
                 constant: format!("{}::{name}", self.name),
             });
         }
-        #[cfg(php82)]
-        let readonly_class = self.ce.ce_flags & ClassFlags::ReadonlyClass.bits() != 0;
-        #[cfg(not(php82))]
-        let readonly_class = false;
+        let readonly_class = is_readonly_class(ClassFlags::from_bits_retain(self.ce.ce_flags));
         for prop in &self.typed_properties {
             let typed = prop
                 .ty

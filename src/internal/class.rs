@@ -5,10 +5,41 @@ use crate::{
     class::{ClassEntryInfo, ConstructorMeta, RegisteredClass},
     convert::{IntoZval, IntoZvalDyn},
     describe::DocComments,
-    flags::{ConstantFlags, MethodFlags},
+    flags::{ClassFlags, ConstantFlags, MethodFlags},
     gc::{GcRoots, GcTrace},
     internal::property::PropertyDescriptor,
 };
+
+/// The flag of `#[php(readonly)]`, without a `php82` cfg in the crate that
+/// uses the macro.
+///
+/// # Panics
+///
+/// Before PHP 8.2, which has no readonly classes. In a constant, the build
+/// fails.
+#[must_use]
+pub const fn readonly_class() -> ClassFlags {
+    #[cfg(not(php82))]
+    panic!("The `readonly` class attribute requires PHP 8.2 or later");
+    #[cfg(php82)]
+    {
+        ClassFlags::ReadonlyClass
+    }
+}
+
+/// Whether `flags` declare a readonly class. Always `false` before PHP 8.2.
+#[must_use]
+pub const fn is_readonly_class(flags: ClassFlags) -> bool {
+    #[cfg(php82)]
+    {
+        flags.contains(ClassFlags::ReadonlyClass)
+    }
+    #[cfg(not(php82))]
+    {
+        let _ = flags;
+        false
+    }
+}
 
 /// Registration entry for interface implementations.
 /// Used by `#[php_impl_interface]` macro to register interfaces across crate boundaries.

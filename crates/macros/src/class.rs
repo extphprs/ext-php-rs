@@ -246,6 +246,11 @@ fn generate_registered_class_impl(
     // Each field property gets a pair of static functions and a
     // PropertyDescriptor entry.
     let field_prop_count = instance_props.len();
+    let readonly_class = quote! {
+        ::ext_php_rs::internal::class::is_readonly_class(
+            <#ident as ::ext_php_rs::class::RegisteredClass>::FLAGS
+        )
+    };
     let field_prop_data: Vec<(TokenStream, TokenStream)> = instance_props
         .iter()
         .enumerate()
@@ -263,7 +268,7 @@ fn generate_registered_class_impl(
             let getter_name = syn::Ident::new(&format!("__prop_get_{i}"), field_ident.span());
             let setter_name = syn::Ident::new(&format!("__prop_set_{i}"), field_ident.span());
 
-            let getter = quote! {
+            let fns = quote! {
                 fn #getter_name(
                     this: &#ident,
                     __zv: &mut ::ext_php_rs::types::Zval,
@@ -273,8 +278,6 @@ fn generate_registered_class_impl(
                         .map_err(|e| format!("Failed to get property value: {e:?}"))?;
                     Ok(())
                 }
-            };
-            let setter = quote! {
                 fn #setter_name(
                     this: &mut #ident,
                     __zv: &::ext_php_rs::types::Zval,
@@ -289,25 +292,20 @@ fn generate_registered_class_impl(
                     Ok(())
                 }
             };
-            let (fns, set) = if readonly {
-                (getter, quote! { ::std::option::Option::None })
-            } else {
-                (
-                    quote! { #getter #setter },
-                    quote! { ::std::option::Option::Some(#setter_name) },
-                )
-            };
-
             let descriptor = quote! {
                 ::ext_php_rs::internal::property::PropertyDescriptor {
                     name: #name,
                     get: ::std::option::Option::Some(#getter_name),
-                    set: #set,
+                    set: if #readonly_class {
+                        ::std::option::Option::None
+                    } else {
+                        ::std::option::Option::Some(#setter_name)
+                    },
                     flags: #flags,
                     docs: &[#(#docs,)*],
                     ty: <#field_ty as ::ext_php_rs::convert::IntoZval>::TYPE,
                     nullable: <#field_ty as ::ext_php_rs::convert::IntoZval>::NULLABLE,
-                    readonly: #readonly,
+                    readonly: #readonly_class,
                 }
             };
 
@@ -347,46 +345,16 @@ fn generate_registered_class_impl(
         }
     });
 
-    // Generate flags expression, combining user-provided flags with readonly if
-    // specified. Note: ReadonlyClass is only available on PHP 8.2+, so we emit
-    // a compile error if readonly is used on earlier PHP versions.
-    // The compile_error! is placed as a statement so the block still has a
-    // valid ClassFlags return type for type checking (even though compilation
-    // fails).
+    // The `php82` cfg is only set in ext-php-rs, so the version check lives
+    // there.
     let flags = match (flags, readonly) {
-        (Some(flags), true) => {
-            // User provided flags + readonly
-            quote! {
-                {
-                    #[cfg(not(php82))]
-                    compile_error!("The `readonly` class attribute requires PHP 8.2 or later");
-
-                    #[cfg(php82)]
-                    {
-                        ::ext_php_rs::flags::ClassFlags::from_bits_retain(
-                            (#flags).bits() | ::ext_php_rs::flags::ClassFlags::ReadonlyClass.bits()
-                        )
-                    }
-                    #[cfg(not(php82))]
-                    { #flags }
-                }
-            }
-        }
+        (Some(flags), true) => quote! {
+            ::ext_php_rs::flags::ClassFlags::from_bits_retain(
+                (#flags).bits() | ::ext_php_rs::internal::class::readonly_class().bits()
+            )
+        },
         (Some(flags), false) => flags.to_token_stream(),
-        (None, true) => {
-            // Only readonly flag
-            quote! {
-                {
-                    #[cfg(not(php82))]
-                    compile_error!("The `readonly` class attribute requires PHP 8.2 or later");
-
-                    #[cfg(php82)]
-                    { ::ext_php_rs::flags::ClassFlags::ReadonlyClass }
-                    #[cfg(not(php82))]
-                    { ::ext_php_rs::flags::ClassFlags::empty() }
-                }
-            }
-        }
+        (None, true) => quote! { ::ext_php_rs::internal::class::readonly_class() },
         (None, false) => quote! { ::ext_php_rs::flags::ClassFlags::empty() },
     };
 

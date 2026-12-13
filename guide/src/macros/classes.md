@@ -829,6 +829,10 @@ $point->x = 5.0;     // Exception: No setter available for this property.
 $point->z = 1.0;     // Error: Cannot create dynamic property ImmutablePoint::$z
 ```
 
+These rules also apply to `#[php(flags = ClassFlags::ReadonlyClass)]`. A
+readonly class can have a `#[php(getter)]` method, but a `#[php(setter)]` method
+is a compile error.
+
 The `readonly` attribute is compatible with other class attributes:
 
 ```rust,ignore

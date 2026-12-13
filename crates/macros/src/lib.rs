@@ -873,6 +873,10 @@ extern crate proc_macro;
 /// $point->z = 1.0;     // Error: Cannot create dynamic property ImmutablePoint::$z
 /// ```
 ///
+/// These rules also apply to `#[php(flags = ClassFlags::ReadonlyClass)]`. A
+/// readonly class can have a `#[php(getter)]` method, but a `#[php(setter)]`
+/// method is a compile error.
+///
 /// The `readonly` attribute is compatible with other class attributes:
 ///
 /// ```rust,ignore
@@ -2478,6 +2482,13 @@ fn php_module_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 
 /// One method cannot be both a getter and a setter. A property cannot have two
 /// getters or two setters. The getter and the setter of one property must have
 /// the same visibility. Each of these cases is a compile error.
+///
+/// A readonly class cannot have a setter, because all its properties are
+/// readonly. A `#[php(setter)]` method on a readonly class is a compile error:
+///
+/// ```text
+/// A readonly class cannot have a `#[php(setter)]`: all its properties are readonly.
+/// ```
 ///
 /// A method property cannot have the same name as a `#[php(prop)]` field of the
 /// struct. The two macros are expanded separately, so this is not a compile

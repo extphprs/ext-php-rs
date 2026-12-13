@@ -509,6 +509,29 @@ impl TestReadonlyProps {
     pub fn __construct(count: i64, label: String) -> Self {
         Self { count, label }
     }
+
+    #[php(getter)]
+    pub fn get_double(&self) -> i64 {
+        self.count * 2
+    }
+}
+
+#[cfg(php82)]
+#[php_class]
+#[php(flags = ext_php_rs::flags::ClassFlags::ReadonlyClass)]
+pub struct TestReadonlyFlagProps {
+    #[php(prop)]
+    count: i64,
+    #[php(prop)]
+    label: String,
+}
+
+#[cfg(php82)]
+#[php_impl]
+impl TestReadonlyFlagProps {
+    pub fn __construct(count: i64, label: String) -> Self {
+        Self { count, label }
+    }
 }
 
 /// Test class for returning $this (Issue #502)
@@ -1078,7 +1101,8 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     #[cfg(php82)]
     let builder = builder
         .class::<TestReadonlyClass>()
-        .class::<TestReadonlyProps>();
+        .class::<TestReadonlyProps>()
+        .class::<TestReadonlyFlagProps>();
 
     builder
 }
