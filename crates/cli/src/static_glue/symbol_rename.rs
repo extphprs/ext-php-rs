@@ -15,13 +15,13 @@ use ar_archive_writer::{ArchiveKind, DEFAULT_OBJECT_READER, NewArchiveMember};
 use object::read::archive::ArchiveFile;
 use object::read::elf::{FileHeader, SectionHeader as _, Sym as _};
 use object::read::macho::{MachHeader, Nlist as _};
-use object::{Endianness, FileKind, elf, macho};
+use object::{Endian as _, Endianness, FileKind, elf, macho};
 
 /// Appends `suffix` to the name of every global symbol `archive` defines, in
-/// the definitions and in the references to them. `keep` is the C name of the
-/// only symbol left as is. The symbols named in `shared` (C names) keep their
-/// name too, and their definitions become weak, so the linker keeps a single
-/// copy when several archives define them.
+/// the definitions and in the references to them, except `keep` (a C name).
+/// The symbols named in `shared` (C names) keep their name too, and their
+/// definitions become weak, so the linker keeps a single copy when several
+/// archives define them.
 pub(crate) fn isolate_archive(
     archive: &[u8],
     keep: &str,
@@ -30,7 +30,8 @@ pub(crate) fn isolate_archive(
 ) -> Result<Vec<u8>> {
     let members = read_members(archive)?;
 
-    let mut skip: BTreeSet<&[u8]> = shared.iter().map(|name| name.as_bytes()).collect();
+    let shared: BTreeSet<&[u8]> = shared.iter().map(|name| name.as_bytes()).collect();
+    let mut skip = shared.clone();
     skip.insert(keep.as_bytes());
     let mut defined = BTreeSet::new();
     for member in &members {
@@ -39,7 +40,6 @@ pub(crate) fn isolate_archive(
             .collect_defined(member.data, &skip, &mut defined)
             .with_context(|| format!("Failed to read the symbols of {}", member.name))?;
     }
-    let shared: BTreeSet<&[u8]> = shared.iter().map(|name| name.as_bytes()).collect();
 
     let renamed = members
         .iter()
@@ -50,7 +50,7 @@ pub(crate) fn isolate_archive(
                 .with_context(|| format!("Failed to rename the symbols of {}", member.name))?;
             let data = member
                 .format
-                .weaken(&data, &shared)
+                .weaken(data, &shared)
                 .with_context(|| format!("Failed to weaken the symbols of {}", member.name))?;
             Ok(NewArchiveMember::new(
                 data,
@@ -99,7 +99,10 @@ impl Format {
         }
     }
 
-    fn weaken(self, data: &[u8], names: &BTreeSet<&[u8]>) -> Result<Vec<u8>> {
+    fn weaken(self, data: Vec<u8>, names: &BTreeSet<&[u8]>) -> Result<Vec<u8>> {
+        if names.is_empty() {
+            return Ok(data);
+        }
         match self {
             Self::Elf32 => weaken_elf::<elf::FileHeader32<Endianness>>(data, names),
             Self::Elf64 => weaken_elf::<elf::FileHeader64<Endianness>>(data, names),
@@ -267,6 +270,7 @@ where
 
 struct MachSymtab<'data, Mach: MachHeader> {
     endian: Endianness,
+    is_64: bool,
     command: &'data macho::SymtabCommand<Endianness>,
     command_offset: usize,
     symbols: object::read::macho::SymbolTable<'data, Mach, &'data [u8]>,
@@ -282,6 +286,7 @@ fn macho_symtab<Mach: MachHeader<Endian = Endianness>>(
         if let Some(symtab) = command.symtab()? {
             return Ok(Some(MachSymtab {
                 endian,
+                is_64: header.is_type_64(),
                 command: symtab,
                 command_offset: offset_in(data, command.raw_data()),
                 symbols: symtab.symbols(endian, data)?,
@@ -324,7 +329,7 @@ fn rename_macho<Mach: MachHeader<Endian = Endianness>>(
     };
     let endian = symtab.endian;
 
-    let n_strx = if Mach::parse(data, 0)?.is_type_64() {
+    let n_strx = if symtab.is_64 {
         offset_of!(macho::Nlist64<Endianness>, n_strx)
     } else {
         offset_of!(macho::Nlist32<Endianness>, n_strx)
@@ -377,47 +382,50 @@ fn rename_macho<Mach: MachHeader<Endian = Endianness>>(
 
 /// Gives the ELF definitions of `names` the `STB_WEAK` binding.
 fn weaken_elf<Elf: FileHeader<Endian = Endianness>>(
-    data: &[u8],
+    mut data: Vec<u8>,
     names: &BTreeSet<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let header = Elf::parse(data)?;
+    let header = Elf::parse(&*data)?;
     let endian = header.endian()?;
     let symtab = header
-        .sections(endian, data)?
-        .symbols(endian, data, elf::SHT_SYMTAB)?;
+        .sections(endian, &*data)?
+        .symbols(endian, &*data, elf::SHT_SYMTAB)?;
     let st_info = if header.is_type_64() {
         offset_of!(elf::Sym64<Endianness>, st_info)
     } else {
         offset_of!(elf::Sym32<Endianness>, st_info)
     };
-    let mut out = data.to_vec();
+    let mut writes = Vec::new();
     for sym in symtab.iter() {
         if sym.st_bind() != elf::STB_GLOBAL || sym.is_undefined(endian) {
             continue;
         }
         if names.contains(sym.name(endian, symtab.strings())?) {
-            out[offset_in(data, sym) + st_info] =
-                elf::SymbolInfo::new(elf::STB_WEAK, sym.st_type()).0;
+            let info = elf::SymbolInfo::new(elf::STB_WEAK, sym.st_type()).0;
+            writes.push((offset_in(&data, sym) + st_info, info));
         }
     }
-    Ok(out)
+    for (at, info) in writes {
+        write_at(&mut data, at, &[info])?;
+    }
+    Ok(data)
 }
 
 /// Sets `N_WEAK_DEF` on the Mach-O definitions of `names` (C names).
 fn weaken_macho<Mach: MachHeader<Endian = Endianness>>(
-    data: &[u8],
+    mut data: Vec<u8>,
     names: &BTreeSet<&[u8]>,
 ) -> Result<Vec<u8>> {
-    let Some(symtab) = macho_symtab::<Mach>(data)? else {
-        return Ok(data.to_vec());
+    let Some(symtab) = macho_symtab::<Mach>(&data)? else {
+        return Ok(data);
     };
     let endian = symtab.endian;
-    let n_desc = if Mach::parse(data, 0)?.is_type_64() {
+    let n_desc = if symtab.is_64 {
         offset_of!(macho::Nlist64<Endianness>, n_desc)
     } else {
         offset_of!(macho::Nlist32<Endianness>, n_desc)
     };
-    let mut out = data.to_vec();
+    let mut writes = Vec::new();
     for nlist in symtab.symbols.iter() {
         if nlist.is_stab() || !nlist.n_type().is_ext() || nlist.is_undefined() {
             continue;
@@ -428,15 +436,13 @@ fn weaken_macho<Mach: MachHeader<Endian = Endianness>>(
             .is_some_and(|name| names.contains(name))
         {
             let desc = nlist.n_desc(endian).0 | macho::N_WEAK_DEF.0;
-            let bytes = match endian {
-                Endianness::Little => desc.to_le_bytes(),
-                Endianness::Big => desc.to_be_bytes(),
-            };
-            let at = offset_in(data, nlist) + n_desc;
-            out[at..at + 2].copy_from_slice(&bytes);
+            writes.push((offset_in(&data, nlist) + n_desc, desc));
         }
     }
-    Ok(out)
+    for (at, desc) in writes {
+        write_at(&mut data, at, &endian.write_u16(desc))?;
+    }
+    Ok(data)
 }
 
 fn offset_in<T: ?Sized>(data: &[u8], item: &T) -> usize {
@@ -465,27 +471,18 @@ fn append_names<'a>(strtab: &[u8], renames: &[(usize, &'a [u8])], suffix: &[u8])
 
 fn write_u32(out: &mut [u8], at: usize, value: usize, endian: Endianness) -> Result<()> {
     let value = u32::try_from(value).context("Object larger than 4 GiB")?;
-    let bytes = match endian {
-        Endianness::Little => value.to_le_bytes(),
-        Endianness::Big => value.to_be_bytes(),
-    };
-    out.get_mut(at..)
-        .and_then(|rest| rest.get_mut(..4))
-        .context("Write out of bounds")?
-        .copy_from_slice(&bytes);
-    Ok(())
+    write_at(out, at, &endian.write_u32(value))
 }
 
 fn write_u64(out: &mut [u8], at: usize, value: usize, endian: Endianness) -> Result<()> {
-    let value = u64::try_from(value)?;
-    let bytes = match endian {
-        Endianness::Little => value.to_le_bytes(),
-        Endianness::Big => value.to_be_bytes(),
-    };
+    write_at(out, at, &endian.write_u64(u64::try_from(value)?))
+}
+
+fn write_at(out: &mut [u8], at: usize, bytes: &[u8]) -> Result<()> {
     out.get_mut(at..)
-        .and_then(|rest| rest.get_mut(..8))
+        .and_then(|rest| rest.get_mut(..bytes.len()))
         .context("Write out of bounds")?
-        .copy_from_slice(&bytes);
+        .copy_from_slice(bytes);
     Ok(())
 }
 
@@ -536,11 +533,11 @@ mod tests {
         obj.write().unwrap()
     }
 
-    fn references(format: BinaryFormat, arch: Architecture) -> Vec<u8> {
+    fn references(format: BinaryFormat, arch: Architecture, names: &[&str]) -> Vec<u8> {
         let mut obj = Object::new(format, arch, Endianness::Little);
         let text = obj.section_id(StandardSection::Text);
         obj.append_section_data(text, &[0; 16], 16);
-        for (offset, name) in [(0, "helper"), (8, "printf")] {
+        for (offset, name) in (0..).step_by(8).zip(names) {
             let target = obj.add_symbol(symbol(name, SymbolSection::Undefined, false));
             obj.add_relocation(
                 text,
@@ -647,7 +644,11 @@ mod tests {
                 ),
                 (
                     "refs.o",
-                    references(BinaryFormat::Elf, Architecture::X86_64),
+                    references(
+                        BinaryFormat::Elf,
+                        Architecture::X86_64,
+                        &["helper", "printf"],
+                    ),
                 ),
             ],
         );
@@ -684,7 +685,10 @@ mod tests {
             ArchiveKind::Gnu,
             vec![
                 ("defs.o", definitions(BinaryFormat::Elf, Architecture::I386)),
-                ("refs.o", references(BinaryFormat::Elf, Architecture::I386)),
+                (
+                    "refs.o",
+                    references(BinaryFormat::Elf, Architecture::I386, &["helper", "printf"]),
+                ),
             ],
         );
 
@@ -712,7 +716,11 @@ mod tests {
                 ),
                 (
                     "refs.o",
-                    references(BinaryFormat::MachO, Architecture::X86_64),
+                    references(
+                        BinaryFormat::MachO,
+                        Architecture::X86_64,
+                        &["helper", "printf"],
+                    ),
                 ),
             ],
         );
@@ -742,41 +750,15 @@ mod tests {
         obj.write().unwrap()
     }
 
-    fn personality_reference(format: BinaryFormat, arch: Architecture) -> Vec<u8> {
-        let mut obj = Object::new(format, arch, Endianness::Little);
-        let text = obj.section_id(StandardSection::Text);
-        obj.append_section_data(text, &[0; 16], 16);
-        let target = obj.add_symbol(symbol(
-            "rust_eh_personality",
-            SymbolSection::Undefined,
-            false,
-        ));
-        obj.add_relocation(
-            text,
-            Relocation {
-                offset: 0,
-                symbol: target,
-                addend: 0,
-                flags: RelocationFlags::Generic {
-                    kind: RelocationKind::Absolute,
-                    encoding: RelocationEncoding::Generic,
-                    size: 32,
-                },
-            },
-        )
-        .unwrap();
-        obj.write().unwrap()
-    }
-
-    /// Names of the weak symbols defined by each member.
-    fn weak_definitions(archive: &[u8]) -> Vec<BTreeSet<String>> {
+    /// Names of the weak symbols, defined or not, of each member.
+    fn weak_symbols(archive: &[u8]) -> Vec<BTreeSet<String>> {
         let parsed = ArchiveFile::parse(archive).unwrap();
         parsed
             .members()
             .map(|member| {
                 let file = object::File::parse(member.unwrap().data(archive).unwrap()).unwrap();
                 file.symbols()
-                    .filter(|sym| !sym.is_undefined() && sym.is_weak())
+                    .filter(object::ObjectSymbol::is_weak)
                     .map(|sym| sym.name().unwrap().to_owned())
                     .collect()
             })
@@ -794,7 +776,7 @@ mod tests {
             kind,
             vec![
                 ("defs.o", personality_definition(format, arch)),
-                ("refs.o", personality_reference(format, arch)),
+                ("refs.o", references(format, arch, &["rust_eh_personality"])),
             ],
         );
 
@@ -808,7 +790,7 @@ mod tests {
         assert_eq!(members[1].undefined, set(&[&personality]));
         assert_eq!(members[1].relocation_targets, set(&[&personality]));
         assert_eq!(index, set(&[&helper, &personality]));
-        assert_eq!(weak_definitions(&output), [set(&[&personality]), set(&[])]);
+        assert_eq!(weak_symbols(&output), [set(&[&personality]), set(&[])]);
     }
 
     #[test]
@@ -831,6 +813,11 @@ mod tests {
     }
 
     #[test]
+    fn macho32_shared_symbols_keep_their_name_and_become_weak() {
+        assert_shares_personality(ArchiveKind::Darwin, BinaryFormat::MachO, Architecture::I386);
+    }
+
+    #[test]
     fn without_shared_symbols_nothing_becomes_weak() {
         let input = archive(
             ArchiveKind::Darwin,
@@ -842,7 +829,7 @@ mod tests {
 
         let output = isolate_archive(&input, "ext_get_module", &[], ".ext").unwrap();
 
-        assert_eq!(weak_definitions(&output), [set(&[])]);
+        assert_eq!(weak_symbols(&output), [set(&[])]);
         assert_eq!(
             inspect(&output).0[0].defined,
             set(&["_helper.ext", "_rust_eh_personality.ext"])
