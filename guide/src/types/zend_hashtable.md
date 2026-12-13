@@ -74,6 +74,35 @@ A PHP string key can contain bytes that are not UTF-8. The iterator gives this
 key as `ArrayKey::ZendString`. It gives all other string keys as
 `ArrayKey::String`.
 
+An integer key is a `ZendLong`, which has the size of a PHP `int`. On 32-bit
+PHP, an `i64`, `u64` or `usize` key out of this range becomes a string key. PHP
+does the same with a numeric string key out of this range.
+
+```rust,no_run
+# #![cfg_attr(windows, feature(abi_vectorcall))]
+# extern crate ext_php_rs;
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::ZendHashTable;
+use ext_php_rs::boxed::ZBox;
+
+#[php_function]
+pub fn wide_keys() -> ZBox<ZendHashTable> {
+    let mut ht = ZendHashTable::new();
+    ht.insert(0, "zero").unwrap();
+    ht.insert(1_i64 << 32, "wide").unwrap();
+    ht
+}
+# fn main() {}
+```
+
+```php
+<?php
+
+var_dump(array_keys(wide_keys()));
+// 64-bit PHP: [0, 4294967296]
+// 32-bit PHP: [0, "4294967296"]
+```
+
 ## Entry API
 
 The Entry API provides an ergonomic way to handle hash table operations where

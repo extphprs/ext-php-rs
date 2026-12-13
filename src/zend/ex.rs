@@ -269,6 +269,11 @@ mod tests {
         // PHP 8.0.2 (cli) (built: Feb 21 2021 11:51:33) ( NTS )
         // Copyright (c) The PHP Group
         // Zend Engine v4.0.2, Copyright (c) Zend Technologies
-        assert_eq!(ExecuteData::zend_call_frame_slot(), 5);
+        let expected = if cfg!(target_pointer_width = "64") {
+            5
+        } else {
+            3
+        };
+        assert_eq!(ExecuteData::zend_call_frame_slot(), expected);
     }
 }

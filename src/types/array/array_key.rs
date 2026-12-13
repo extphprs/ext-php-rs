@@ -1,15 +1,19 @@
 use crate::{
-    boxed::ZBox, convert::FromZval, error::Error, flags::DataType, types::ZendStr, types::Zval,
+    boxed::ZBox,
+    convert::FromZval,
+    error::Error,
+    flags::DataType,
+    types::{ZendLong, ZendStr, Zval},
 };
 use std::{convert::TryFrom, fmt::Display};
 
 /// Represents the key of a PHP array, which can be either a long or a string.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ArrayKey<'a> {
-    /// A numerical key.
-    /// In Zend API it's represented by `u64` (`zend_ulong`), so the value needs
-    /// to be cast to `zend_ulong` before passing into Zend functions.
-    Long(i64),
+    /// A numerical key, in the range of a PHP `int`.
+    /// In Zend API it's represented by `zend_ulong`, so the value needs to be
+    /// cast to `zend_ulong` before passing into Zend functions.
+    Long(ZendLong),
     /// A string key.
     String(String),
     /// A string key by reference.
@@ -26,7 +30,7 @@ pub enum ArrayKey<'a> {
 /// Only canonical decimal integers are numeric: an optional `-` followed by
 /// digits without leading zeros, within range. Strings such as `"+1"`, `"-0"`
 /// or `"01"` stay string keys.
-fn parse_numeric_key(key: &str) -> Option<i64> {
+fn parse_numeric_key(key: &str) -> Option<ZendLong> {
     let digits = key.strip_prefix('-').unwrap_or(key);
     let canonical = match digits.as_bytes() {
         [b'0'] => key == "0",
@@ -61,15 +65,18 @@ impl TryFrom<ArrayKey<'_>> for String {
 impl TryFrom<ArrayKey<'_>> for i64 {
     type Error = Error;
 
+    #[allow(clippy::useless_conversion, reason = "ZendLong is i32 on 32-bit PHP")]
     fn try_from(value: ArrayKey<'_>) -> Result<Self, Self::Error> {
         let key = match &value {
-            ArrayKey::Long(i) => return Ok(*i),
+            ArrayKey::Long(i) => return Ok(i64::from(*i)),
             ArrayKey::String(s) => s.as_str(),
             ArrayKey::Str(s) => s,
             ArrayKey::ZendString(s) => s.as_str().map_err(|_| Error::InvalidUtf8)?,
         };
 
-        parse_numeric_key(key).ok_or(Error::ZvalConversion(DataType::String))
+        parse_numeric_key(key)
+            .map(i64::from)
+            .ok_or(Error::ZvalConversion(DataType::String))
     }
 }
 
@@ -113,19 +120,28 @@ impl<'a> From<&'a str> for ArrayKey<'a> {
 
 impl<'a> From<i32> for ArrayKey<'a> {
     fn from(index: i32) -> ArrayKey<'a> {
-        ArrayKey::Long(i64::from(index))
+        ArrayKey::Long(ZendLong::from(index))
     }
 }
 
 impl<'a> From<i64> for ArrayKey<'a> {
+    #[allow(
+        clippy::unnecessary_fallible_conversions,
+        irrefutable_let_patterns,
+        reason = "ZendLong is i32 on 32-bit PHP"
+    )]
     fn from(index: i64) -> ArrayKey<'a> {
-        ArrayKey::Long(index)
+        if let Ok(index) = ZendLong::try_from(index) {
+            ArrayKey::Long(index)
+        } else {
+            ArrayKey::String(index.to_string())
+        }
     }
 }
 
 impl<'a> From<u64> for ArrayKey<'a> {
     fn from(index: u64) -> ArrayKey<'a> {
-        if let Ok(index) = i64::try_from(index) {
+        if let Ok(index) = ZendLong::try_from(index) {
             ArrayKey::Long(index)
         } else {
             ArrayKey::String(index.to_string())
@@ -135,7 +151,7 @@ impl<'a> From<u64> for ArrayKey<'a> {
 
 impl<'a> From<usize> for ArrayKey<'a> {
     fn from(index: usize) -> ArrayKey<'a> {
-        if let Ok(index) = i64::try_from(index) {
+        if let Ok(index) = ZendLong::try_from(index) {
             ArrayKey::Long(index)
         } else {
             ArrayKey::String(index.to_string())
@@ -179,7 +195,7 @@ impl<'a> FromZval<'a> for ArrayKey<'_> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use crate::error::Error;
-    use crate::types::ArrayKey;
+    use crate::types::{ArrayKey, ZendLong};
 
     #[test]
     fn test_string_try_from_array_key() {
@@ -251,12 +267,14 @@ mod tests {
 
     #[test]
     fn test_from_str_matches_php_numeric_keys() {
+        let max = ZendLong::MAX.to_string();
+        let min = ZendLong::MIN.to_string();
         for (key, expected) in [
             ("1", 1),
             ("-1", -1),
             ("0", 0),
-            ("9223372036854775807", i64::MAX),
-            ("-9223372036854775808", i64::MIN),
+            (max.as_str(), ZendLong::MAX),
+            (min.as_str(), ZendLong::MIN),
         ] {
             assert_eq!(ArrayKey::from(key), ArrayKey::Long(expected), "{key:?}");
             assert_eq!(
@@ -266,6 +284,8 @@ mod tests {
             );
         }
 
+        let above = (i128::from(ZendLong::MAX) + 1).to_string();
+        let below = (i128::from(ZendLong::MIN) - 1).to_string();
         for key in [
             "+1",
             "+0",
@@ -275,8 +295,8 @@ mod tests {
             "",
             " 1",
             "1 ",
-            "9223372036854775808",
-            "-9223372036854775809",
+            above.as_str(),
+            below.as_str(),
         ] {
             assert_eq!(ArrayKey::from(key), ArrayKey::Str(key), "{key:?}");
             assert_eq!(

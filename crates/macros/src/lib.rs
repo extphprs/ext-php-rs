@@ -2927,12 +2927,11 @@ fn zval_convert_derive_internal(input: TokenStream2) -> TokenStream2 {
     zval::parser(input).unwrap_or_else(|e| e.to_compile_error())
 }
 
-/// Defines an `extern` function with the Zend fastcall convention based on
-/// operating system.
+/// Defines an `extern` function with the calling convention of
+/// `ZEND_FASTCALL` for the target.
 ///
-/// On Windows, Zend fastcall functions use the vector calling convention, while
-/// on all other operating systems no fastcall convention is used (just the
-/// regular C calling convention).
+/// PHP uses `vectorcall` on Windows and `fastcall` on 32-bit x86. All other
+/// targets use the C calling convention.
 ///
 /// This macro wraps a function and applies the correct calling convention.
 ///
@@ -2949,9 +2948,10 @@ fn zval_convert_derive_internal(input: TokenStream2) -> TokenStream2 {
 /// }
 /// ```
 ///
-/// On Windows, this function will have the signature `pub extern "vectorcall"
-/// fn(i32, i32) -> i32`, while on macOS/Linux the function will have the
-/// signature `pub extern "C" fn(i32, i32) -> i32`.
+/// On Windows, this function has the signature `pub extern "vectorcall"
+/// fn(i32, i32) -> i32`. On 32-bit x86 Linux, it is `pub extern "fastcall"
+/// fn(i32, i32) -> i32`. On other targets, it is `pub extern "C" fn(i32, i32)
+/// -> i32`.
 ///
 /// ## Support
 ///
@@ -2965,7 +2965,7 @@ pub fn zend_fastcall(input: TokenStream) -> TokenStream {
 fn zend_fastcall_internal(input: TokenStream2) -> TokenStream2 {
     let input = parse_macro_input2!(input as ItemFn);
 
-    fastcall::parser(input)
+    fastcall::parser(&input)
 }
 
 /// Wraps a function to be used in the [`Module::function`] method.

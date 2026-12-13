@@ -730,9 +730,10 @@ fn declare_typed_property(
         DefaultFit::Fits => {}
         DefaultFit::ToDouble => {
             let long = default.long().ok_or_else(invalid)?;
-            #[expect(
+            #[allow(
                 clippy::cast_precision_loss,
-                reason = "PHP converts an int default to float the same way"
+                clippy::cast_lossless,
+                reason = "PHP converts an int default to float the same way, ZendLong is i32 on 32-bit PHP"
             )]
             default.set_double(long as f64);
         }

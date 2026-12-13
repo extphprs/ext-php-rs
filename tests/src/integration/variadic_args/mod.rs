@@ -1,7 +1,10 @@
 //! Rust type &[&Zval] must be converted to Vec<Zval> because of
 //! lifetime hell.
 
-use ext_php_rs::{prelude::*, types::Zval};
+use ext_php_rs::{
+    prelude::*,
+    types::{ZendLong, Zval},
+};
 
 #[php_function]
 pub fn test_variadic_args(params: &[&Zval]) -> Vec<Zval> {
@@ -58,7 +61,7 @@ pub fn test_variadic_strings(prefix: String, suffixes: &[&Zval]) -> Vec<String> 
 }
 
 #[php_function]
-pub fn test_variadic_sum_all(nums: &[&Zval]) -> i64 {
+pub fn test_variadic_sum_all(nums: &[&Zval]) -> ZendLong {
     nums.iter().filter_map(|v| v.long()).sum()
 }
 

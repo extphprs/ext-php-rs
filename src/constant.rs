@@ -5,7 +5,7 @@ use std::ffi::CString;
 use std::fmt::Debug;
 
 use super::flags::GlobalConstantFlags;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::ffi::{
     zend_register_bool_constant, zend_register_double_constant, zend_register_long_constant,
     zend_register_string_constant,
@@ -211,7 +211,7 @@ macro_rules! into_const_num {
                             let _ = $fn(
                                 CString::new(name)?.as_ptr(),
                                 name.len() as _,
-                                (*self).into(),
+                                (*self).try_into().map_err(|_| Error::IntegerOverflow)?,
                                 flags.bits().try_into()?,
                                 module_number,
                             );
@@ -219,7 +219,7 @@ macro_rules! into_const_num {
                             $fn(
                                 CString::new(name)?.as_ptr(),
                                 name.len() as _,
-                                (*self).into(),
+                                (*self).try_into().map_err(|_| Error::IntegerOverflow)?,
                                 flags.bits().try_into()?,
                                 module_number,
                             );

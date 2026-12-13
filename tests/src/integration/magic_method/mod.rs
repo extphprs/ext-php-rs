@@ -1,12 +1,12 @@
 #![allow(clippy::unused_self)]
 use ext_php_rs::{
     prelude::*,
-    types::{ArrayKey, Zval},
+    types::{ArrayKey, ZendLong, Zval},
 };
 use std::collections::HashMap;
 
 #[php_class]
-pub struct MagicMethod(i64);
+pub struct MagicMethod(ZendLong);
 
 #[php_impl]
 impl MagicMethod {
@@ -80,7 +80,7 @@ impl MagicMethod {
         self.0.to_string()
     }
 
-    pub fn __invoke(&self, n: i64) -> i64 {
+    pub fn __invoke(&self, n: ZendLong) -> ZendLong {
         self.0 + n
     }
 

@@ -31,52 +31,73 @@ include!("../allowed_bindings.rs");
 // Real implementations for PHP allocator functions used during stub generation.
 // These use the system allocator since PHP's memory manager isn't available.
 
-/// Stub implementation of PHP's _emalloc using system malloc.
-///
-/// # Safety
-///
-/// This function is unsafe because it directly calls libc malloc.
-/// The caller must ensure proper memory management of the returned pointer.
+/// Defines an allocator stub with the ABI of `ZEND_FASTCALL`, which is
+/// `fastcall` on 32-bit x86.
 #[cfg(not(windows))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _emalloc(size: usize) -> *mut c_void {
-    unsafe { libc::malloc(size) }
+macro_rules! zend_fastcall_stub {
+    ($(#[$attr:meta])* fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? $body:block) => {
+        $(#[$attr])*
+        #[cfg(target_arch = "x86")]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "fastcall" fn $name($($arg: $ty),*) $(-> $ret)? $body
+
+        $(#[$attr])*
+        #[cfg(not(target_arch = "x86"))]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name($($arg: $ty),*) $(-> $ret)? $body
+    };
 }
 
-/// Stub implementation of PHP's fallible `_femalloc` using system malloc.
-///
-/// # Safety
-///
-/// This function is unsafe because it directly calls libc malloc.
-/// The caller must ensure proper memory management of the returned pointer.
 #[cfg(not(windows))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _femalloc(size: usize) -> *mut c_void {
-    unsafe { libc::malloc(size) }
+zend_fastcall_stub! {
+    /// Stub implementation of PHP's _emalloc using system malloc.
+    ///
+    /// # Safety
+    ///
+    /// This function is unsafe because it directly calls libc malloc.
+    /// The caller must ensure proper memory management of the returned pointer.
+    fn _emalloc(size: usize) -> *mut c_void {
+        unsafe { libc::malloc(size) }
+    }
 }
 
-/// Stub implementation of PHP's _efree using system free.
-///
-/// # Safety
-///
-/// This function is unsafe because it directly calls libc free.
-/// The caller must ensure the pointer was allocated by `_emalloc` or compatible allocator.
 #[cfg(not(windows))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _efree(ptr: *mut c_void) {
-    unsafe { libc::free(ptr) }
+zend_fastcall_stub! {
+    /// Stub implementation of PHP's fallible `_femalloc` using system malloc.
+    ///
+    /// # Safety
+    ///
+    /// This function is unsafe because it directly calls libc malloc.
+    /// The caller must ensure proper memory management of the returned pointer.
+    fn _femalloc(size: usize) -> *mut c_void {
+        unsafe { libc::malloc(size) }
+    }
 }
 
-/// Stub implementation of PHP's _estrdup using system strdup.
-///
-/// # Safety
-///
-/// This function is unsafe because it directly calls libc strdup.
-/// The caller must ensure `s` is a valid null-terminated C string.
 #[cfg(not(windows))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn _estrdup(s: *const c_char) -> *mut c_char {
-    unsafe { libc::strdup(s) }
+zend_fastcall_stub! {
+    /// Stub implementation of PHP's _efree using system free.
+    ///
+    /// # Safety
+    ///
+    /// This function is unsafe because it directly calls libc free.
+    /// The caller must ensure the pointer was allocated by `_emalloc` or compatible allocator.
+    fn _efree(ptr: *mut c_void) {
+        unsafe { libc::free(ptr) }
+    }
+}
+
+#[cfg(not(windows))]
+zend_fastcall_stub! {
+    /// Stub implementation of PHP's _estrdup using system strdup.
+    ///
+    /// # Safety
+    ///
+    /// This function is unsafe because it directly calls libc strdup.
+    /// The caller must ensure `s` is a valid null-terminated C string.
+    fn _estrdup(s: *const c_char) -> *mut c_char {
+        unsafe { libc::strdup(s) }
+    }
 }
 
 fn main() -> cargo_php::CrateResult {

@@ -1,7 +1,7 @@
 use ext_php_rs::{
     php_function,
     prelude::ModuleBuilder,
-    types::{PhpRef, Separated, Zval},
+    types::{PhpRef, Separated, ZendLong, Zval},
     wrap_function,
 };
 
@@ -51,7 +51,7 @@ pub fn test_phpref_array_push(mut val: PhpRef) -> i64 {
 
 /// Returns the long value read through `PhpRef` (`Deref` to `&Zval`).
 #[php_function]
-pub fn test_phpref_read(val: PhpRef) -> i64 {
+pub fn test_phpref_read(val: PhpRef) -> ZendLong {
     val.long().unwrap_or(-1)
 }
 
@@ -69,7 +69,7 @@ pub fn test_separated_string(data: Separated) -> String {
 
 /// Proves that Separated with a literal long works.
 #[php_function]
-pub fn test_separated_long(data: Separated) -> i64 {
+pub fn test_separated_long(data: Separated) -> ZendLong {
     data.long().unwrap_or(-1)
 }
 

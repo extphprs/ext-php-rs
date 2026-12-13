@@ -420,7 +420,7 @@ pub fn zval_to_stub(zval: &Zval) -> String {
             if let Some(arr) = zval.array() {
                 // Check if array has sequential numeric keys starting from 0
                 let is_sequential = arr.iter().enumerate().all(|(i, (key, _))| {
-                    matches!(key, crate::types::ArrayKey::Long(idx) if i64::try_from(i).is_ok_and(|ii| idx == ii))
+                    matches!(key, crate::types::ArrayKey::Long(idx) if crate::types::ZendLong::try_from(i).is_ok_and(|ii| idx == ii))
                 });
 
                 let mut parts = Vec::new();

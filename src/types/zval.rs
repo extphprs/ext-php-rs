@@ -835,7 +835,11 @@ impl Zval {
 
         // Integer
         if let Some(l) = self.long() {
-            #[allow(clippy::cast_precision_loss)]
+            #[allow(
+                clippy::cast_precision_loss,
+                clippy::cast_lossless,
+                reason = "ZendLong is i32 on 32-bit PHP"
+            )]
             return Some(l as f64);
         }
 

@@ -5,7 +5,7 @@ use ext_php_rs::{
     ffi::HashTable,
     php_function,
     prelude::ModuleBuilder,
-    types::{ArrayKey, ZendEmptyArray, ZendHashTable, Zval},
+    types::{ArrayKey, ZendEmptyArray, ZendHashTable, ZendLong, Zval},
     wrap_function,
 };
 
@@ -42,6 +42,15 @@ pub fn test_array_keys() -> Zval {
     ht.insert(5, "baz").unwrap();
     ht.insert("10", "qux").unwrap();
     ht.insert("quux", "quuux").unwrap();
+
+    ht.into_zval(false).unwrap()
+}
+
+#[php_function]
+pub fn test_array_wide_keys() -> Zval {
+    let mut ht = HashTable::new();
+    ht.insert(0, "zero").unwrap();
+    ht.insert(1_i64 << 32, "wide").unwrap();
 
     ht.into_zval(false).unwrap()
 }
@@ -133,7 +142,7 @@ pub fn test_array_remove(a: &mut ZendHashTable, key: String) -> Option<Zval> {
 }
 
 #[php_function]
-pub fn test_array_remove_index(a: &mut ZendHashTable, index: i64) -> Option<Zval> {
+pub fn test_array_remove_index(a: &mut ZendHashTable, index: ZendLong) -> Option<Zval> {
     a.remove_index(index)
 }
 
@@ -147,6 +156,7 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(test_btree_map))
         .function(wrap_function!(test_btree_map_string_keys))
         .function(wrap_function!(test_array_keys))
+        .function(wrap_function!(test_array_wide_keys))
         .function(wrap_function!(test_optional_array_ref))
         .function(wrap_function!(test_optional_array_mut_ref))
         .function(wrap_function!(test_empty_array))
