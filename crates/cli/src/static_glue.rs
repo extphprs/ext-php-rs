@@ -19,7 +19,8 @@ mod symbol_rename;
 ///
 /// The copy renames every symbol the library defines except
 /// `<lib-name>_get_module`, so several extensions can be linked into one PHP
-/// binary without sharing the Rust standard library or ext-php-rs state. The
+/// binary without sharing the Rust standard library or ext-php-rs state. On
+/// macOS, pass `--weak-personality` to link more than three extensions. The
 /// shim relies on `__attribute__((constructor))`, so gcc or clang is required.
 #[derive(Parser)]
 pub struct StaticGlue {
@@ -49,6 +50,13 @@ pub struct StaticGlue {
     /// Overwrite existing files in the output directory.
     #[arg(long)]
     force: bool,
+    /// Keep the name of the Rust personality routine (`rust_eh_personality`)
+    /// and make it weak, so all extensions in the binary share one copy. On
+    /// macOS, the linker can't encode more than three personality routines in
+    /// one binary ("Too many personality routines for compact unwind to
+    /// encode").
+    #[arg(long)]
+    weak_personality: bool,
 }
 
 impl StaticGlue {
@@ -74,6 +82,11 @@ impl StaticGlue {
         let archive = symbol_rename::isolate_archive(
             &archive,
             &format!("{lib_name}_get_module"),
+            if self.weak_personality {
+                &["rust_eh_personality"]
+            } else {
+                &[]
+            },
             &format!(".{lib_name}"),
         )
         .with_context(|| format!("Failed to isolate the symbols of {}", staticlib.display()))?;

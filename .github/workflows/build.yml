@@ -374,12 +374,19 @@ jobs:
           ! nm -D --defined-only target/release/examples/libhello_world.so | grep -q ' T get_module$'
 
   test-static-link:
-    name: Link two extensions statically (${{ matrix.os }})
+    name: Link four extensions statically (${{ matrix.os }}${{ matrix.glue_flags && format(', {0}', matrix.glue_flags) || '' }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            glue_flags: ""
+          - os: ubuntu-latest
+            glue_flags: --weak-personality
+          # Without the flag, ld64 rejects more than three personality routines.
+          - os: macos-latest
+            glue_flags: --weak-personality
     env:
       clang: "21"
       php_src: php-8.5.13
@@ -438,8 +445,8 @@ jobs:
         if: runner.os == 'Linux'
         run: echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> "${GITHUB_ENV}"
 
-      - name: Link two extensions into php-src and run them
-        run: tests/static-link/run.sh php-src
+      - name: Link four extensions into php-src and run them
+        run: tests/static-link/run.sh php-src ${{ matrix.glue_flags }}
 
   test-frankenphp:
     name: Test with FrankenPHP (PHP ${{ matrix.php }})

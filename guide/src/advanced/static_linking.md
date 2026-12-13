@@ -84,6 +84,32 @@ extension uses its own copy of the Rust standard library and of `ext-php-rs`,
 as a `.so` extension does. You can link many extensions into one PHP binary,
 also if different Rust versions compiled them.
 
+### More than three extensions on macOS
+
+Every Rust extension brings a personality routine, `rust_eh_personality`.
+Unwinding uses it to run destructors and catch panics. The renamed copies
+count as different routines. The macOS linker can encode at most three of
+them in one binary, so a fourth extension fails to link:
+
+```text
+ld: Too many personality routines for compact unwind to encode. Found routines:
+  '_rust_eh_personality.ext_a'
+  '_rust_eh_personality.ext_b'
+  '_rust_eh_personality.ext_c'
+  '_rust_eh_personality.ext_d'
+```
+
+Pass `--weak-personality` for each extension:
+
+```sh
+cargo php static-glue --weak-personality
+```
+
+The flag keeps the name `rust_eh_personality` and makes it a weak symbol. The
+linker then keeps one copy, and all extensions use it. Every other symbol is
+still renamed. The flag also works on Linux, and with extensions that
+different Rust versions compiled.
+
 Run `cargo php static-glue --force` again after each build of the static
 library.
 

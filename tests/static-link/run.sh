@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Usage: tests/static-link/run.sh <php-src checkout>
+# Usage: tests/static-link/run.sh <php-src checkout> [cargo php static-glue flags...]
 set -euo pipefail
 
 php_src=$(cd "$1" && pwd)
+shift
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 pass1=$(mktemp -d)
@@ -19,14 +20,15 @@ make distclean
 PHP="$pass1/bin/php" PHP_CONFIG="$pass1/bin/php-config" EXT_PHP_RS_STATIC_EXT=1 \
   cargo build --release --manifest-path "$here/Cargo.toml"
 cargo build --release --manifest-path "$repo/Cargo.toml" -p cargo-php
-for ext in static_link_a static_link_b; do
+exts=(static_link_a static_link_b static_link_c static_link_d)
+for ext in "${exts[@]}"; do
   "$repo/target/release/cargo-php" php static-glue \
     --manifest "$here/${ext/static_link_/ext_}/Cargo.toml" \
-    --out "$php_src/ext/$ext" --force
+    --out "$php_src/ext/$ext" --force "$@"
 done
 
 ./buildconf --force
-./configure "${configure_flags[@]}" --enable-static_link_a --enable-static_link_b
+./configure "${configure_flags[@]}" "${exts[@]/#/--enable-}"
 make -j"$jobs"
 
 sapi/cli/php -n -d zend.assertions=1 -d assert.exception=1 "$here/test.php"
