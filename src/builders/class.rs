@@ -297,9 +297,14 @@ impl ClassBuilder {
     ///
     /// # Parameters
     ///
-    /// * `flags` - Flags relating to the class. See [`ClassFlags`].
+    /// * `flags` - Flags relating to the class. See [`ClassFlags`]. As in PHP,
+    ///   a readonly class also refuses dynamic properties.
     pub fn flags(mut self, flags: ClassFlags) -> Self {
         self.ce.ce_flags = flags.bits();
+        #[cfg(php82)]
+        if flags.contains(ClassFlags::ReadonlyClass) {
+            self.ce.ce_flags |= ClassFlags::NoDynamicProperties.bits();
+        }
         self
     }
 
@@ -1107,6 +1112,17 @@ mod tests {
     fn test_flags() {
         let class = ClassBuilder::new("Foo").flags(ClassFlags::Abstract);
         assert_eq!(class.ce.ce_flags, ClassFlags::Abstract.bits());
+    }
+
+    #[test]
+    #[cfg(php82)]
+    fn readonly_class_refuses_dynamic_properties() {
+        let class = ClassBuilder::new("Foo").flags(ClassFlags::ReadonlyClass | ClassFlags::Final);
+        assert_eq!(
+            class.ce.ce_flags,
+            (ClassFlags::ReadonlyClass | ClassFlags::Final | ClassFlags::NoDynamicProperties)
+                .bits()
+        );
     }
 
     #[test]

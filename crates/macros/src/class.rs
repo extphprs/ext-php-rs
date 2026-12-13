@@ -263,7 +263,7 @@ fn generate_registered_class_impl(
             let getter_name = syn::Ident::new(&format!("__prop_get_{i}"), field_ident.span());
             let setter_name = syn::Ident::new(&format!("__prop_set_{i}"), field_ident.span());
 
-            let fns = quote! {
+            let getter = quote! {
                 fn #getter_name(
                     this: &#ident,
                     __zv: &mut ::ext_php_rs::types::Zval,
@@ -273,6 +273,8 @@ fn generate_registered_class_impl(
                         .map_err(|e| format!("Failed to get property value: {e:?}"))?;
                     Ok(())
                 }
+            };
+            let setter = quote! {
                 fn #setter_name(
                     this: &mut #ident,
                     __zv: &::ext_php_rs::types::Zval,
@@ -287,17 +289,25 @@ fn generate_registered_class_impl(
                     Ok(())
                 }
             };
+            let (fns, set) = if readonly {
+                (getter, quote! { ::std::option::Option::None })
+            } else {
+                (
+                    quote! { #getter #setter },
+                    quote! { ::std::option::Option::Some(#setter_name) },
+                )
+            };
 
             let descriptor = quote! {
                 ::ext_php_rs::internal::property::PropertyDescriptor {
                     name: #name,
                     get: ::std::option::Option::Some(#getter_name),
-                    set: ::std::option::Option::Some(#setter_name),
+                    set: #set,
                     flags: #flags,
                     docs: &[#(#docs,)*],
                     ty: <#field_ty as ::ext_php_rs::convert::IntoZval>::TYPE,
                     nullable: <#field_ty as ::ext_php_rs::convert::IntoZval>::NULLABLE,
-                    readonly: false,
+                    readonly: #readonly,
                 }
             };
 

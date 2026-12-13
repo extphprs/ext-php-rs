@@ -493,6 +493,24 @@ impl TestReadonlyClass {
     }
 }
 
+#[cfg(php82)]
+#[php_class]
+#[php(readonly)]
+pub struct TestReadonlyProps {
+    #[php(prop)]
+    count: i64,
+    #[php(prop)]
+    label: String,
+}
+
+#[cfg(php82)]
+#[php_impl]
+impl TestReadonlyProps {
+    pub fn __construct(count: i64, label: String) -> Self {
+        Self { count, label }
+    }
+}
+
 /// Test class for returning $this (Issue #502)
 /// This demonstrates returning &mut Self from methods for fluent interfaces
 #[php_class]
@@ -1058,7 +1076,9 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(test_is_lazy_initialized));
 
     #[cfg(php82)]
-    let builder = builder.class::<TestReadonlyClass>();
+    let builder = builder
+        .class::<TestReadonlyClass>()
+        .class::<TestReadonlyProps>();
 
     builder
 }
@@ -1090,6 +1110,14 @@ mod tests {
     fn class_without_constructor() {
         assert!(crate::integration::test::run_php(
             "class/no_constructor.php"
+        ));
+    }
+
+    #[cfg(php82)]
+    #[test]
+    fn readonly_class_properties() {
+        assert!(crate::integration::test::run_php(
+            "class/readonly_class.php"
         ));
     }
 

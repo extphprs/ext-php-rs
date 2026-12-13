@@ -775,6 +775,7 @@ use ext_php_rs::prelude::*;
 #[php_class]
 #[php(readonly)]
 pub struct ImmutablePoint {
+    #[php(prop)]
     x: f64,
     y: f64,
 }
@@ -816,6 +817,16 @@ echo $point->distanceFromOrigin(); // 5.0
 // On PHP 8.2+, you can verify the class is readonly:
 $reflection = new ReflectionClass(ImmutablePoint::class);
 var_dump($reflection->isReadOnly()); // true
+```
+
+PHP cannot change a `#[php(prop)]` field of a readonly class. A readonly class
+also does not accept dynamic properties:
+
+```php
+$point = new ImmutablePoint(3.0, 4.0);
+var_dump($point->x); // float(3)
+$point->x = 5.0;     // Exception: No setter available for this property.
+$point->z = 1.0;     // Error: Cannot create dynamic property ImmutablePoint::$z
 ```
 
 The `readonly` attribute is compatible with other class attributes:
