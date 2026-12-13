@@ -71,10 +71,10 @@
       # local dev and CI (nhedger/setup-mago) run the exact same version.
       mago = pkgs.stdenvNoCC.mkDerivation rec {
         pname = "mago";
-        version = "1.60.2";
+        version = "1.66.2";
         src = pkgs.fetchurl {
           url = "https://github.com/carthage-software/mago/releases/download/${version}/mago-${version}-x86_64-unknown-linux-musl.tar.gz";
-          hash = "sha256-KgSkmmwQWvCr+taEH1oWUb6TZDC1nx2F0THGiy88ee4=";
+          hash = "sha256-Rzc9YKzwy/FxrE9sSgcs8Bi3oupt9ji2W2IHRySIaQQ=";
         };
         installPhase = ''
           runHook preInstall
