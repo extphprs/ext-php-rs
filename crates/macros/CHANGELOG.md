@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.13.2](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-derive-v0.13.1...ext-php-rs-derive-v0.13.2) - 2026-12-13
+
+### Fixed
+- *(class)* Keep the properties of a readonly class read-only ([#883](https://github.com/extphprs/ext-php-rs/pull/883)) (by @ptondereau) [[#883](https://github.com/extphprs/ext-php-rs/issues/883)] 
+- Build and run against 32-bit PHP ([#884](https://github.com/extphprs/ext-php-rs/pull/884)) (by @ptondereau) [[#884](https://github.com/extphprs/ext-php-rs/issues/884)] 
 ## [0.13.1](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-derive-v0.13.0...ext-php-rs-derive-v0.13.1) - 2026-12-05
 
 ### Added

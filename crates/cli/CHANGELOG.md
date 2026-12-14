@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.6](https://github.com/extphprs/ext-php-rs/compare/cargo-php-v0.2.5...cargo-php-v0.2.6) - 2026-12-13
+
+### Added
+- *(cargo-php)* Add --weak-personality to static-glue ([#881](https://github.com/extphprs/ext-php-rs/pull/881)) (by @okhoshi) [[#881](https://github.com/extphprs/ext-php-rs/issues/881)] 
+
+### Fixed
+- Build and run against 32-bit PHP ([#884](https://github.com/extphprs/ext-php-rs/pull/884)) (by @ptondereau) [[#884](https://github.com/extphprs/ext-php-rs/issues/884)] 
+
+### Other
+- *(cargo-php)* Weaken symbols in place in static-glue ([#882](https://github.com/extphprs/ext-php-rs/pull/882)) (by @ptondereau) [[#882](https://github.com/extphprs/ext-php-rs/issues/882)] 
 ## [0.2.5](https://github.com/extphprs/ext-php-rs/compare/cargo-php-v0.2.4...cargo-php-v0.2.5) - 2026-12-05
 
 ### Added
