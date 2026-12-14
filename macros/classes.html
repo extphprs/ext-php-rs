@@ -34,7 +34,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-7503a718.js";
+            window.path_to_searchindex_js = "../searchindex-209ad962.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-9e7c5969.js"></script>
@@ -857,6 +857,7 @@ the <code>#[php(readonly)]</code> attribute:</p>
 #[php_class]
 #[php(readonly)]
 pub struct ImmutablePoint {
+    #[php(prop)]
     x: f64,
     y: f64,
 }
@@ -895,6 +896,16 @@ echo $point-&gt;distanceFromOrigin(); // 5.0
 $reflection = new ReflectionClass(ImmutablePoint::class);
 var_dump($reflection-&gt;isReadOnly()); // true
 </code></pre>
+<p>PHP cannot change a <code>#[php(prop)]</code> field of a readonly class. A readonly class
+also does not accept dynamic properties:</p>
+<pre><code class="language-php">$point = new ImmutablePoint(3.0, 4.0);
+var_dump($point-&gt;x); // float(3)
+$point-&gt;x = 5.0;     // Exception: No setter available for this property.
+$point-&gt;z = 1.0;     // Error: Cannot create dynamic property ImmutablePoint::$z
+</code></pre>
+<p>These rules also apply to <code>#[php(flags = ClassFlags::ReadonlyClass)]</code>. A
+readonly class can have a <code>#[php(getter)]</code> method, but a <code>#[php(setter)]</code> method
+is a compile error.</p>
 <p>The <code>readonly</code> attribute is compatible with other class attributes:</p>
 <pre><code class="language-rust ignore"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
 </span><span class="boring">extern crate ext_php_rs;
@@ -920,10 +931,15 @@ ext-php-rs-build = "0.1"
 anyhow = "1"
 </code></pre>
 <p>Then create a <code>build.rs</code> that detects the PHP version and emits cfg flags:</p>
-<pre><code class="language-rust ignore">use ext_php_rs_build::{find_php, PHPInfo, ApiVersion, emit_php_cfg_flags, emit_check_cfg};
+<pre><code class="language-rust ignore">use ext_php_rs_build::{
+    find_php, PHPInfo, ApiVersion, emit_php_cfg_flags, emit_check_cfg,
+    emit_rerun_if_changed, emit_rerun_if_env_changed,
+};
 
 fn main() -&gt; anyhow::Result&lt;()&gt; {
+    emit_rerun_if_env_changed();
     let php = find_php()?;
+    emit_rerun_if_changed([&amp;php]);
     let info = PHPInfo::get(&amp;php)?;
     let version: ApiVersion = info.zend_version()?.try_into()?;
 
@@ -941,9 +957,12 @@ pub struct MaybeReadonlyClass {
 <ul>
 <li><code>find_php()</code> - Locates the PHP executable (respects the <code>PHP</code> env var)</li>
 <li><code>PHPInfo::get()</code> - Runs <code>php -i</code> and parses the output</li>
+<li><code>PHPBuild::from_headers()</code> - Reads the PHP API version, ZTS and debug mode from the PHP headers, without running PHP</li>
 <li><code>ApiVersion</code> - Enum for the PHP versions (Php80, Php81, Php82, etc.). It is <code>#[non_exhaustive]</code>, so a <code>match</code> on it must have a <code>_</code> arm.</li>
 <li><code>emit_php_cfg_flags()</code> - Emits <code>cargo:rustc-cfg=phpXX</code> for all supported versions</li>
 <li><code>emit_check_cfg()</code> - Emits check-cfg to avoid unknown cfg warnings</li>
+<li><code>emit_rerun_if_env_changed()</code> - Reruns the build script when <code>PHP</code> or <code>PATH</code> changes</li>
+<li><code>emit_rerun_if_changed()</code> - Reruns the build script when a given path changes, such as a PHP binary replaced at the same path</li>
 </ul>
 <p>This is <strong>optional</strong> - if your extension only targets PHP 8.2+, you can use
 <code>#[php(readonly)]</code> directly without any build script setup.</p>

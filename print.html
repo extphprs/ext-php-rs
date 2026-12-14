@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-7503a718.js";
+            window.path_to_searchindex_js = "searchindex-209ad962.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-9e7c5969.js"></script>
@@ -225,6 +225,9 @@ If you haven’t already done so you can do so by following the instructions <a 
 <li>The PHP development headers</li>
 <li>The <code>php-config</code> binary</li>
 </ol>
+<p>On Linux and macOS, the build reads the PHP version from the headers that
+<code>php-config</code> gives. It does not run <code>php</code>, so you can cross-compile. On
+Windows, the build runs <code>php</code> to select the PHP development pack.</p>
 <p>While the easiest way to get started is to use the packages provided by your distribution,
 we recommend building PHP from source.</p>
 <p><strong>NB:</strong> To use <code>ext-php-rs</code> you’ll need at least PHP 8.0.</p>
@@ -1192,6 +1195,29 @@ pub fn read_array(arr: &amp;ZendHashTable) {
 <p>A PHP string key can contain bytes that are not UTF-8. The iterator gives this
 key as <code>ArrayKey::ZendString</code>. It gives all other string keys as
 <code>ArrayKey::String</code>.</p>
+<p>An integer key is a <code>ZendLong</code>, which has the size of a PHP <code>int</code>. On 32-bit
+PHP, an <code>i64</code>, <code>u64</code> or <code>usize</code> key out of this range becomes a string key. PHP
+does the same with a numeric string key out of this range.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
+</span><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::prelude::*;
+use ext_php_rs::types::ZendHashTable;
+use ext_php_rs::boxed::ZBox;
+
+#[php_function]
+pub fn wide_keys() -&gt; ZBox&lt;ZendHashTable&gt; {
+    let mut ht = ZendHashTable::new();
+    ht.insert(0, "zero").unwrap();
+    ht.insert(1_i64 &lt;&lt; 32, "wide").unwrap();
+    ht
+}
+<span class="boring">fn main() {}</span></code></pre>
+<pre><code class="language-php">&lt;?php
+
+var_dump(array_keys(wide_keys()));
+// 64-bit PHP: [0, 4294967296]
+// 32-bit PHP: [0, "4294967296"]
+</code></pre>
 <h2 id="entry-api"><a class="header" href="#entry-api">Entry API</a></h2>
 <p>The Entry API provides an ergonomic way to handle hash table operations where
 you need to conditionally insert or update values based on whether a key already
@@ -3436,6 +3462,7 @@ the <code>#[php(readonly)]</code> attribute:</p>
 #[php_class]
 #[php(readonly)]
 pub struct ImmutablePoint {
+    #[php(prop)]
     x: f64,
     y: f64,
 }
@@ -3474,6 +3501,16 @@ echo $point-&gt;distanceFromOrigin(); // 5.0
 $reflection = new ReflectionClass(ImmutablePoint::class);
 var_dump($reflection-&gt;isReadOnly()); // true
 </code></pre>
+<p>PHP cannot change a <code>#[php(prop)]</code> field of a readonly class. A readonly class
+also does not accept dynamic properties:</p>
+<pre><code class="language-php">$point = new ImmutablePoint(3.0, 4.0);
+var_dump($point-&gt;x); // float(3)
+$point-&gt;x = 5.0;     // Exception: No setter available for this property.
+$point-&gt;z = 1.0;     // Error: Cannot create dynamic property ImmutablePoint::$z
+</code></pre>
+<p>These rules also apply to <code>#[php(flags = ClassFlags::ReadonlyClass)]</code>. A
+readonly class can have a <code>#[php(getter)]</code> method, but a <code>#[php(setter)]</code> method
+is a compile error.</p>
 <p>The <code>readonly</code> attribute is compatible with other class attributes:</p>
 <pre><code class="language-rust ignore"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
 </span><span class="boring">extern crate ext_php_rs;
@@ -3499,10 +3536,15 @@ ext-php-rs-build = "0.1"
 anyhow = "1"
 </code></pre>
 <p>Then create a <code>build.rs</code> that detects the PHP version and emits cfg flags:</p>
-<pre><code class="language-rust ignore">use ext_php_rs_build::{find_php, PHPInfo, ApiVersion, emit_php_cfg_flags, emit_check_cfg};
+<pre><code class="language-rust ignore">use ext_php_rs_build::{
+    find_php, PHPInfo, ApiVersion, emit_php_cfg_flags, emit_check_cfg,
+    emit_rerun_if_changed, emit_rerun_if_env_changed,
+};
 
 fn main() -&gt; anyhow::Result&lt;()&gt; {
+    emit_rerun_if_env_changed();
     let php = find_php()?;
+    emit_rerun_if_changed([&amp;php]);
     let info = PHPInfo::get(&amp;php)?;
     let version: ApiVersion = info.zend_version()?.try_into()?;
 
@@ -3520,9 +3562,12 @@ pub struct MaybeReadonlyClass {
 <ul>
 <li><code>find_php()</code> - Locates the PHP executable (respects the <code>PHP</code> env var)</li>
 <li><code>PHPInfo::get()</code> - Runs <code>php -i</code> and parses the output</li>
+<li><code>PHPBuild::from_headers()</code> - Reads the PHP API version, ZTS and debug mode from the PHP headers, without running PHP</li>
 <li><code>ApiVersion</code> - Enum for the PHP versions (Php80, Php81, Php82, etc.). It is <code>#[non_exhaustive]</code>, so a <code>match</code> on it must have a <code>_</code> arm.</li>
 <li><code>emit_php_cfg_flags()</code> - Emits <code>cargo:rustc-cfg=phpXX</code> for all supported versions</li>
 <li><code>emit_check_cfg()</code> - Emits check-cfg to avoid unknown cfg warnings</li>
+<li><code>emit_rerun_if_env_changed()</code> - Reruns the build script when <code>PHP</code> or <code>PATH</code> changes</li>
+<li><code>emit_rerun_if_changed()</code> - Reruns the build script when a given path changes, such as a PHP binary replaced at the same path</li>
 </ul>
 <p>This is <strong>optional</strong> - if your extension only targets PHP 8.2+, you can use
 <code>#[php(readonly)]</code> directly without any build script setup.</p>
@@ -3913,6 +3958,10 @@ read-only. A property with only a setter is write-only.</p>
 <p>One method cannot be both a getter and a setter. A property cannot have two
 getters or two setters. The getter and the setter of one property must have the
 same visibility. Each of these cases is a compile error.</p>
+<p>A readonly class cannot have a setter, because all its properties are readonly.
+A <code>#[php(setter)]</code> method on a readonly class is a compile error:</p>
+<pre><code class="language-text">A readonly class cannot have a `#[php(setter)]`: all its properties are readonly.
+</code></pre>
 <p>A method property cannot have the same name as a <code>#[php(prop)]</code> field of the
 struct. The two macros are expanded separately, so this is not a compile error.
 The extension fails to load with this error:</p>
@@ -4463,6 +4512,78 @@ pub fn module(module: ModuleBuilder) -&gt; ModuleBuilder {
     module
 }
 <span class="boring">fn main() {}</span></code></pre>
+<h2 id="exits"><a class="header" href="#exits">Exits</a></h2>
+<p><code>exit()</code> also leaves an object pending, an <code>UnwindExit</code>. When the engine
+destroys a suspended fiber, it throws a <code>GracefulExit</code> into the fiber
+(PHP 8.1+). These objects are not exceptions. Leave them pending, so that the
+request or the fiber ends. Use <code>ZendObject::is_unwind_exit()</code> and
+<code>ZendObject::is_graceful_exit()</code> to find them.</p>
+<p><code>ExecutorGlobals::clear_exception()</code> discards the pending exception and
+releases it. The destructor of the exception can run PHP code. Do not hold an
+<code>ExecutorGlobals</code> guard across the call.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
+</span><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ZendCallable, ZendObject};
+use ext_php_rs::zend::ExecutorGlobals;
+
+#[php_function]
+pub fn call_quietly(call: ZendCallable) -&gt; bool {
+    if call.try_call(vec![]).is_ok() {
+        return true;
+    }
+    let exiting = ExecutorGlobals::get()
+        .exception()
+        .is_some_and(ZendObject::is_unwind_exit);
+    if !exiting {
+        ExecutorGlobals::clear_exception();
+    }
+    false
+}
+
+#[php_module]
+pub fn module(module: ModuleBuilder) -&gt; ModuleBuilder {
+    module.function(wrap_function!(call_quietly))
+}
+<span class="boring">fn main() {}</span></code></pre>
+<pre><code class="language-php">&lt;?php
+
+var_dump(call_quietly(fn() =&gt; 1));                     // bool(true)
+var_dump(call_quietly(fn() =&gt; throw new Exception())); // bool(false)
+call_quietly(fn() =&gt; exit(3));                         // the script stops with status 3
+</code></pre>
+<h2 id="exception-classes"><a class="header" href="#exception-classes">Exception classes</a></h2>
+<p>A <code>#[php_class]</code> can extend <code>Exception</code> or <code>Error</code>. Its objects get the file,
+the line and the trace of the PHP code that creates them, as in PHP.</p>
+<pre class="playground"><code class="language-rust no_run edition2024"><span class="boring">#![cfg_attr(windows, feature(abi_vectorcall))]
+</span><span class="boring">extern crate ext_php_rs;
+</span>use ext_php_rs::prelude::*;
+use ext_php_rs::zend::ce;
+
+#[php_class]
+#[php(extends(ce = ce::exception, stub = "\\Exception"))]
+pub struct MyException;
+
+#[php_function]
+pub fn fail() -&gt; PhpResult&lt;()&gt; {
+    Err(PhpException::from_class::&lt;MyException&gt;("failed".into()))
+}
+
+#[php_module]
+pub fn module(module: ModuleBuilder) -&gt; ModuleBuilder {
+    module.class::&lt;MyException&gt;().function(wrap_function!(fail))
+}
+<span class="boring">fn main() {}</span></code></pre>
+<pre><code class="language-php">&lt;?php
+
+try {
+    fail();
+} catch (MyException $e) {
+    var_dump($e-&gt;getLine());                 // int(4)
+    var_dump($e-&gt;getTrace()[0]['function']); // string(4) "fail"
+}
+</code></pre>
+<p>A Rust property with the name <code>file</code>, <code>line</code> or <code>trace</code> keeps its Rust value.</p>
 <h2 id="panics-1"><a class="header" href="#panics-1">Panics</a></h2>
 <p>A Rust panic never crosses the <code>extern "C"</code> boundary into PHP. The crate catches
 it at every entry point that it generates or installs:</p>
@@ -6114,19 +6235,47 @@ variable, since PHP resolves the unprefixed <code>get_module</code> symbol.</p>
 binary. It cannot be loaded with <code>extension=</code> or linked against a prebuilt
 <code>libphp</code>, because <code>_tsrm_ls_cache</code> only resolves inside php-src itself.</p>
 <h2 id="generating-the-glue"><a class="header" href="#generating-the-glue">Generating the glue</a></h2>
-<p>The <a href="https://crates.io/crates/cargo-php"><code>cargo-php</code></a> CLI generates the three
-files php-src needs:</p>
+<p>Build the static library first (see <a href="#the-two-pass-build">The two-pass build</a>).
+Then the <a href="https://crates.io/crates/cargo-php"><code>cargo-php</code></a> CLI writes the files
+that php-src needs:</p>
 <pre><code class="language-sh">cargo php static-glue
 </code></pre>
-<p>This writes a directory named after your extension containing:</p>
+<p>This writes a directory named after your extension. The directory contains:</p>
 <ul>
-<li><code>config.m4</code>: enables the extension with <code>--enable-&lt;name&gt;</code> and links the
-prebuilt <code>lib&lt;name&gt;.a</code>.</li>
+<li><code>config.m4</code>: enables the extension with <code>--enable-&lt;name&gt;</code> and links
+<code>lib&lt;name&gt;.a</code>.</li>
 <li><code>php_&lt;name&gt;.h</code>: declares <code>&lt;name&gt;_module_entry</code> and the
 <code>phpext_&lt;name&gt;_ptr</code> define that php-src scans for.</li>
 <li><code>&lt;name&gt;_glue.c</code>: the constructor shim copying <code>*&lt;crate_name&gt;_get_module()</code>
 into <code>&lt;name&gt;_module_entry</code>.</li>
+<li><code>lib&lt;name&gt;.a</code>: a copy of <code>target/release/lib&lt;crate_name&gt;.a</code>. Use
+<code>--staticlib</code> to read a different file.</li>
 </ul>
+<p>In the copy, each symbol that the library defines gets the suffix
+<code>.&lt;crate_name&gt;</code>. Only <code>&lt;crate_name&gt;_get_module</code> keeps its name. Then each
+extension uses its own copy of the Rust standard library and of <code>ext-php-rs</code>,
+as a <code>.so</code> extension does. You can link many extensions into one PHP binary,
+also if different Rust versions compiled them.</p>
+<h3 id="more-than-three-extensions-on-macos"><a class="header" href="#more-than-three-extensions-on-macos">More than three extensions on macOS</a></h3>
+<p>Every Rust extension brings a personality routine, <code>rust_eh_personality</code>.
+Unwinding uses it to run destructors and catch panics. The renamed copies
+count as different routines. The macOS linker can encode at most three of
+them in one binary, so a fourth extension fails to link:</p>
+<pre><code class="language-text">ld: Too many personality routines for compact unwind to encode. Found routines:
+  '_rust_eh_personality.ext_a'
+  '_rust_eh_personality.ext_b'
+  '_rust_eh_personality.ext_c'
+  '_rust_eh_personality.ext_d'
+</code></pre>
+<p>Pass <code>--weak-personality</code> for each extension:</p>
+<pre><code class="language-sh">cargo php static-glue --weak-personality
+</code></pre>
+<p>The flag keeps the name <code>rust_eh_personality</code> and makes it a weak symbol. The
+linker then keeps one copy, and all extensions use it. Every other symbol is
+still renamed. The flag also works on Linux, and with extensions that
+different Rust versions compiled.</p>
+<p>Run <code>cargo php static-glue --force</code> again after each build of the static
+library.</p>
 <p>The extension name defaults to the library target name with dashes replaced
 by underscores; override it with <code>--ext-name</code>. The override only affects file
 and configure naming; the Rust symbols come from the library target name;
@@ -6153,10 +6302,9 @@ cargo build --release
 </code></pre>
 </li>
 <li>
-<p>Copy the glue and the static library into php-src:</p>
+<p>Generate the glue and copy it into php-src:</p>
 <pre><code class="language-sh">cargo php static-glue
 cp -r my_ext php-src/ext/my_ext
-cp target/release/libmy_ext.a php-src/ext/my_ext/
 </code></pre>
 </li>
 <li>
@@ -6184,12 +6332,6 @@ the glue directory and the <code>.a</code> into the php-src tree those tools bui
 and add <code>--enable-&lt;name&gt;</code> to the configure flags.</p>
 <h2 id="caveats"><a class="header" href="#caveats">Caveats</a></h2>
 <ul>
-<li><strong>One Rust extension per PHP binary.</strong> The <code>ext_php_rs_*</code> symbols have
-fixed names, and two Rust static libraries collide on the Rust standard
-library symbols. Bundle all your Rust functionality into a single extension
-crate. Co-linking with C extensions is fine, including ones that export an
-unguarded <code>get_module</code>, as long as the Rust library is built with
-<code>EXT_PHP_RS_STATIC_EXT=1</code>.</li>
 <li><strong>gcc/clang only.</strong> The shim relies on <code>__attribute__((constructor))</code>.
 Statically linking into a Windows PHP build is not supported.</li>
 <li><strong>Keep the <code>.a</code> in sync.</strong> The static library embeds bindings generated

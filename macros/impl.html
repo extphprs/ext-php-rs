@@ -34,7 +34,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-7503a718.js";
+            window.path_to_searchindex_js = "../searchindex-209ad962.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-9e7c5969.js"></script>
@@ -368,6 +368,10 @@ read-only. A property with only a setter is write-only.</p>
 <p>One method cannot be both a getter and a setter. A property cannot have two
 getters or two setters. The getter and the setter of one property must have the
 same visibility. Each of these cases is a compile error.</p>
+<p>A readonly class cannot have a setter, because all its properties are readonly.
+A <code>#[php(setter)]</code> method on a readonly class is a compile error:</p>
+<pre><code class="language-text">A readonly class cannot have a `#[php(setter)]`: all its properties are readonly.
+</code></pre>
 <p>A method property cannot have the same name as a <code>#[php(prop)]</code> field of the
 struct. The two macros are expanded separately, so this is not a compile error.
 The extension fails to load with this error:</p>

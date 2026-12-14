@@ -34,7 +34,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-7503a718.js";
+            window.path_to_searchindex_js = "../searchindex-209ad962.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-9e7c5969.js"></script>
@@ -218,19 +218,47 @@ variable, since PHP resolves the unprefixed <code>get_module</code> symbol.</p>
 binary. It cannot be loaded with <code>extension=</code> or linked against a prebuilt
 <code>libphp</code>, because <code>_tsrm_ls_cache</code> only resolves inside php-src itself.</p>
 <h2 id="generating-the-glue"><a class="header" href="#generating-the-glue">Generating the glue</a></h2>
-<p>The <a href="https://crates.io/crates/cargo-php"><code>cargo-php</code></a> CLI generates the three
-files php-src needs:</p>
+<p>Build the static library first (see <a href="#the-two-pass-build">The two-pass build</a>).
+Then the <a href="https://crates.io/crates/cargo-php"><code>cargo-php</code></a> CLI writes the files
+that php-src needs:</p>
 <pre><code class="language-sh">cargo php static-glue
 </code></pre>
-<p>This writes a directory named after your extension containing:</p>
+<p>This writes a directory named after your extension. The directory contains:</p>
 <ul>
-<li><code>config.m4</code>: enables the extension with <code>--enable-&lt;name&gt;</code> and links the
-prebuilt <code>lib&lt;name&gt;.a</code>.</li>
+<li><code>config.m4</code>: enables the extension with <code>--enable-&lt;name&gt;</code> and links
+<code>lib&lt;name&gt;.a</code>.</li>
 <li><code>php_&lt;name&gt;.h</code>: declares <code>&lt;name&gt;_module_entry</code> and the
 <code>phpext_&lt;name&gt;_ptr</code> define that php-src scans for.</li>
 <li><code>&lt;name&gt;_glue.c</code>: the constructor shim copying <code>*&lt;crate_name&gt;_get_module()</code>
 into <code>&lt;name&gt;_module_entry</code>.</li>
+<li><code>lib&lt;name&gt;.a</code>: a copy of <code>target/release/lib&lt;crate_name&gt;.a</code>. Use
+<code>--staticlib</code> to read a different file.</li>
 </ul>
+<p>In the copy, each symbol that the library defines gets the suffix
+<code>.&lt;crate_name&gt;</code>. Only <code>&lt;crate_name&gt;_get_module</code> keeps its name. Then each
+extension uses its own copy of the Rust standard library and of <code>ext-php-rs</code>,
+as a <code>.so</code> extension does. You can link many extensions into one PHP binary,
+also if different Rust versions compiled them.</p>
+<h3 id="more-than-three-extensions-on-macos"><a class="header" href="#more-than-three-extensions-on-macos">More than three extensions on macOS</a></h3>
+<p>Every Rust extension brings a personality routine, <code>rust_eh_personality</code>.
+Unwinding uses it to run destructors and catch panics. The renamed copies
+count as different routines. The macOS linker can encode at most three of
+them in one binary, so a fourth extension fails to link:</p>
+<pre><code class="language-text">ld: Too many personality routines for compact unwind to encode. Found routines:
+  '_rust_eh_personality.ext_a'
+  '_rust_eh_personality.ext_b'
+  '_rust_eh_personality.ext_c'
+  '_rust_eh_personality.ext_d'
+</code></pre>
+<p>Pass <code>--weak-personality</code> for each extension:</p>
+<pre><code class="language-sh">cargo php static-glue --weak-personality
+</code></pre>
+<p>The flag keeps the name <code>rust_eh_personality</code> and makes it a weak symbol. The
+linker then keeps one copy, and all extensions use it. Every other symbol is
+still renamed. The flag also works on Linux, and with extensions that
+different Rust versions compiled.</p>
+<p>Run <code>cargo php static-glue --force</code> again after each build of the static
+library.</p>
 <p>The extension name defaults to the library target name with dashes replaced
 by underscores; override it with <code>--ext-name</code>. The override only affects file
 and configure naming; the Rust symbols come from the library target name;
@@ -257,10 +285,9 @@ cargo build --release
 </code></pre>
 </li>
 <li>
-<p>Copy the glue and the static library into php-src:</p>
+<p>Generate the glue and copy it into php-src:</p>
 <pre><code class="language-sh">cargo php static-glue
 cp -r my_ext php-src/ext/my_ext
-cp target/release/libmy_ext.a php-src/ext/my_ext/
 </code></pre>
 </li>
 <li>
@@ -288,12 +315,6 @@ the glue directory and the <code>.a</code> into the php-src tree those tools bui
 and add <code>--enable-&lt;name&gt;</code> to the configure flags.</p>
 <h2 id="caveats"><a class="header" href="#caveats">Caveats</a></h2>
 <ul>
-<li><strong>One Rust extension per PHP binary.</strong> The <code>ext_php_rs_*</code> symbols have
-fixed names, and two Rust static libraries collide on the Rust standard
-library symbols. Bundle all your Rust functionality into a single extension
-crate. Co-linking with C extensions is fine, including ones that export an
-unguarded <code>get_module</code>, as long as the Rust library is built with
-<code>EXT_PHP_RS_STATIC_EXT=1</code>.</li>
 <li><strong>gcc/clang only.</strong> The shim relies on <code>__attribute__((constructor))</code>.
 Statically linking into a Windows PHP build is not supported.</li>
 <li><strong>Keep the <code>.a</code> in sync.</strong> The static library embeds bindings generated

@@ -34,7 +34,7 @@
             const path_to_root = "../";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-7503a718.js";
+            window.path_to_searchindex_js = "../searchindex-209ad962.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-9e7c5969.js"></script>
@@ -187,6 +187,9 @@ If you haven’t already done so you can do so by following the instructions <a 
 <li>The PHP development headers</li>
 <li>The <code>php-config</code> binary</li>
 </ol>
+<p>On Linux and macOS, the build reads the PHP version from the headers that
+<code>php-config</code> gives. It does not run <code>php</code>, so you can cross-compile. On
+Windows, the build runs <code>php</code> to select the PHP development pack.</p>
 <p>While the easiest way to get started is to use the packages provided by your distribution,
 we recommend building PHP from source.</p>
 <p><strong>NB:</strong> To use <code>ext-php-rs</code> you’ll need at least PHP 8.0.</p>
