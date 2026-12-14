@@ -16,7 +16,6 @@ To get the Rust struct, use `try_borrow()` for shared access or
 ### Returning a reference to `self`
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendClassObject};
 
@@ -48,7 +47,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
 ### Creating a new class instance
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 

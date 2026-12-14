@@ -29,7 +29,6 @@ The cases of the enum can be configured with the following options:
 This example creates a PHP enum `Suit`.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -59,7 +58,6 @@ A backed enum converts to and from its value. The macro implements
 enum. `TryFrom` returns `Error::InvalidEnumCase` when no case has the value.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -88,7 +86,6 @@ To avoid confusion a compiler error will be raised if you try to use a native di
 You can ignore this error by adding the `#[php(allow_native_discriminants)]` attribute to your enum.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 

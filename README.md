@@ -18,8 +18,6 @@ Rust.
 Export a simple function `function hello_world(string $name): string` to PHP:
 
 ```rust
-#![cfg_attr(windows, feature(abi_vectorcall))]
-
 use ext_php_rs::prelude::*;
 
 /// Gives you a nice greeting!
@@ -158,9 +156,6 @@ The two are mutually exclusive, so `default-features = false` is required. See
 - Extensions can only be compiled for PHP installations sourced from
   <https://windows.php.net>. Support is planned for other installations
   eventually.
-- Rust nightly is required for Windows. This is due to the [vectorcall] calling
-  convention being used by some PHP functions on Windows, which is only
-  available as a nightly unstable feature in Rust.
 - It is suggested to use the `rust-lld` linker to link your extension. The MSVC
   linker (`link.exe`) is supported however you may run into issues if the linker
   version is not supported by your PHP installation. You can use the `rust-lld`
@@ -178,8 +173,6 @@ The two are mutually exclusive, so `default-features = false` is required. See
   you must have a `PHP SDK` built with the `DEBUG` option enabled
   and specify the `PHP_LIB` to the folder containing the lib files.
   For example: set `PHP_LIB=C:\php-sdk\php-dev\vc16\x64\php-8.3.13-src\x64\Debug_TS`.
-
-[vectorcall]: https://docs.microsoft.com/en-us/cpp/cpp/vectorcall?view=msvc-170
 
 ## Cargo Features
 

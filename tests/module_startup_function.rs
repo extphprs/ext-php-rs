@@ -1,6 +1,5 @@
 //! A startup function set with `ModuleBuilder::startup_function` inside
 //! `#[php_module]` runs at MINIT, next to the registration the macro does.
-#![cfg_attr(windows, feature(abi_vectorcall))]
 #![cfg(feature = "embed")]
 #![allow(missing_docs, clippy::must_use_candidate)]
 extern crate ext_php_rs;

@@ -47,7 +47,6 @@ the `#[php_function]` attribute.
 ### Examples
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use std::convert::TryInto;
@@ -80,7 +79,6 @@ releases it. The destructor of the exception can run PHP code. Do not hold an
 `ExecutorGlobals` guard across the call.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendCallable, ZendObject};
@@ -121,7 +119,6 @@ A `#[php_class]` can extend `Exception` or `Error`. Its objects get the file,
 the line and the trace of the PHP code that creates them, as in PHP.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::ce;

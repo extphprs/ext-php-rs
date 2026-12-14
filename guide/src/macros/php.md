@@ -7,7 +7,6 @@ Multiple `#[php]` attributes will be combined. For example, the following will
 be identical:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 #[php_function]
@@ -20,7 +19,6 @@ fn hello_world(a: i32, b: i32) -> i32 {
 ```
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 #[php_function]

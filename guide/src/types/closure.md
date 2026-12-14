@@ -43,7 +43,6 @@ fact that it can modify variables in its scope.
 ### Example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -84,7 +83,6 @@ will be thrown.
 ### Example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -112,7 +110,6 @@ function by its name, or as a parameter. They can be called through the
 ### Callable parameter
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -132,7 +129,6 @@ rather than position, which is especially useful when dealing with functions
 that have many optional parameters.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::call_user_func_named;

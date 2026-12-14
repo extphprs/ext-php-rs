@@ -60,12 +60,7 @@ Finally, we write a `get_module` function which is used by PHP to find out about
 your module. We must provide the defined function to the given `ModuleBuilder`
 and then return the same object.
 
-We also need to enable the `abi_vectorcall` feature when compiling for Windows
-(the first line). This is a nightly-only feature so it is recommended to use
-the `#[cfg_attr]` macro to not enable the feature on other operating systems.
-
 ```rust,no_run
-#![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 

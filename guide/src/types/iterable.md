@@ -16,7 +16,6 @@ for why the `Traversable` side cannot lend references.
 ## Rust example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 # use ext_php_rs::types::Iterable;

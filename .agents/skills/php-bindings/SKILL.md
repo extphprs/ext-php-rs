@@ -114,9 +114,9 @@ then let the full CI matrix run.
 
 ## Windows
 
-- Windows PHP uses `vectorcall` for `ZEND_FASTCALL` functions, so Windows builds need
-  nightly (`#![cfg_attr(windows, feature(abi_vectorcall))]` in every crate that
-  defines extension functions; `zend_fastcall!` picks the ABI). `wrapper.h` undefines
+- Windows PHP uses `vectorcall` for `ZEND_FASTCALL` functions. `windows_build.rs` rewrites
+  them to `C` (`fastcall` on x86) with `replace_vectorcall_abi`, which fails the build if a
+  signature uses floats or structs by value; `zend_fastcall!` picks the same ABI. `wrapper.h` undefines
   `__clang__` around `zend_portability.h` so bindgen sees the MSVC definition.
 - Windows-only failures in CI are real. Don't gate code off on Windows to make one go
   away; find the ABI, layout or linker difference.

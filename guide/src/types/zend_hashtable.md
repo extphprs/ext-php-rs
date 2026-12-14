@@ -16,7 +16,6 @@ in-place.
 ## Basic Operations
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, ZendStr};
@@ -79,7 +78,6 @@ PHP, an `i64`, `u64` or `usize` key out of this range becomes a string key. PHP
 does the same with a numeric string key out of this range.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::ZendHashTable;
@@ -112,7 +110,6 @@ exists. This is similar to Rust's `std::collections::hash_map::Entry` API.
 ### Basic Usage
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::ZendHashTable;
@@ -156,7 +153,6 @@ The `entry()` method returns an `Entry` enum with two variants:
 - `Entry::Vacant` - The key does not exist
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendHashTable, Entry, Zval};
@@ -191,7 +187,6 @@ pub fn match_entry() -> ZBox<ZendHashTable> {
 #### Counting occurrences
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::ZendHashTable;

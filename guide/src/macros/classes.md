@@ -166,7 +166,6 @@ A PHP fatal error during the call stops the function without the release of the
 borrow. The object stays borrowed until the end of the request.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -198,7 +197,6 @@ the cause, use `Zval::try_extract`:
 - `Error::Borrow` tells that the borrow conflicts with a method of the object.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{error::Error, prelude::*, types::Zval};
 
@@ -231,7 +229,6 @@ callback of the method calls a method on the same object, the callback gets an
 in place of `&mut self`. Then borrow the value only when it is necessary:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{
     prelude::*,
@@ -299,7 +296,6 @@ You do not write code for these fields. In this example, the collector frees the
 emitter and the closure after `unset($emitter)`:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::Zval};
 
@@ -404,7 +400,6 @@ where there needs to be a single compiled implementation of `Foo` which is integ
 This example creates a PHP class `Human`, adding a PHP property `address`.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -427,7 +422,6 @@ Create a custom exception `RedisException`, which extends `Exception`, and put
 it in the `Redis\Exception` namespace:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{
     prelude::*,
@@ -461,7 +455,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
 When extending another Rust-defined class, you can use the simpler type syntax:
 
 ```rust,ignore
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -506,7 +499,6 @@ has its own object handlers.
 The recommended workaround is to use a Rust trait for shared behavior:
 
 ```rust,ignore
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -569,7 +561,6 @@ To implement an interface, use `#[php(implements(...))]`. For built-in PHP inter
 The following example implements [`ArrayAccess`](https://www.php.net/manual/en/class.arrayaccess.php):
 
 ````rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{
     prelude::*,
@@ -631,7 +622,6 @@ entirely by PHP and do not use Rust property handlers.
 You can specify a default value using the `default` attribute:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::class::RegisteredClass;
@@ -768,7 +758,6 @@ where all properties are implicitly readonly. You can create a readonly class us
 the `#[php(readonly)]` attribute:
 
 ```rust,ignore
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -836,7 +825,6 @@ is a compile error.
 The `readonly` attribute is compatible with other class attributes:
 
 ```rust,ignore
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::flags::ClassFlags;
@@ -978,7 +966,6 @@ This requires implementing five methods: `current()`, `key()`, `next()`, `rewind
 The following example creates a `RangeIterator` that iterates over a range of integers:
 
 ````rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, zend::ce};
 
@@ -1069,7 +1056,6 @@ $count = iterator_count(new RangeIterator(1, 100));
 You can return different types for keys and values. The following example uses string keys:
 
 ````rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, zend::ce};
 

@@ -3,7 +3,6 @@
 //! Build: `cargo build --example zend_extension --features observer`
 
 #![allow(missing_docs, clippy::must_use_candidate)]
-#![cfg_attr(windows, feature(abi_vectorcall))]
 
 use ext_php_rs::ffi::zend_op_array;
 use ext_php_rs::prelude::*;

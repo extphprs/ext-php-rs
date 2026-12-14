@@ -1,4 +1,3 @@
-#![cfg_attr(windows, feature(abi_vectorcall))]
 #![cfg(all(feature = "embed", feature = "observer"))]
 #![allow(missing_docs)]
 extern crate ext_php_rs;

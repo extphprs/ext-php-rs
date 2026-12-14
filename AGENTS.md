@@ -83,8 +83,7 @@ reach, say so and ask. List any workaround explicitly in the report.
   `cargo clean -p ext-php-rs`, or the old bindings stay.
 - docs.rs builds without PHP from the checked-in `docsrs_bindings.rs`. CI checks this
   path with `DOCS_RS= cargo build` after `cargo clean`.
-- Rust version: the crate uses edition 2024. Windows needs nightly
-  (`abi_vectorcall`), see the `#![cfg_attr(windows, feature(abi_vectorcall))]` lines.
+- Rust version: the crate uses edition 2024 and builds on stable on every platform.
 - CI's clippy job uses the newest stable toolchain. A nix shell's clippy can be older
   and miss new lints, and `rustup run stable` in the shell still runs the shell's
   `cargo-clippy`. Put `$(rustup run stable rustc --print sysroot)/bin` first on `PATH`

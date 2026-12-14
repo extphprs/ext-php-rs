@@ -32,7 +32,6 @@ the engine: `Err` reports an engine failure, `Ok(None)` means not populated.
 ### Basic Example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::ProcessGlobals;
@@ -69,7 +68,6 @@ The `$_SERVER` superglobal is lazy-initialized in PHP; `http_server_vars()`
 triggers that initialization before reading it:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::ProcessGlobals;
@@ -103,7 +101,6 @@ pub fn get_user_agent() -> Option<String> {
 ### Working with `$_FILES`
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::ProcessGlobals;
@@ -140,7 +137,6 @@ pub fn get_uploaded_file_tmp_path(field: String) -> Option<String> {
 You can return copies of superglobals back to PHP:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::boxed::ZBox;
@@ -169,7 +165,6 @@ pub fn get_server_vars() -> Option<ZBox<ZendHashTable>> {
 For lower-level request information, use `SapiGlobals`:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::SapiGlobals;
@@ -219,7 +214,6 @@ pub fn get_request_info() -> Vec<String> {
 Use `ExecutorGlobals` to access PHP constants:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::ExecutorGlobals;
@@ -246,7 +240,6 @@ pub fn constant_exists(name: String) -> bool {
 ## Accessing INI Values
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::ExecutorGlobals;
@@ -285,7 +278,6 @@ The guard is automatically released when it goes out of scope. For mutable
 access (rarely needed), use `get_mut()`:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::zend::ExecutorGlobals;
 

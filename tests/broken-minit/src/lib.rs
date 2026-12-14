@@ -1,7 +1,6 @@
 //! An extension whose module entry builds fine but whose MINIT fails: a constant
 //! name carries a NUL byte, so registration returns an error. Loading it must
 //! make PHP refuse the module, not abort the process.
-#![cfg_attr(windows, feature(abi_vectorcall))]
 #![allow(missing_docs)]
 
 use ext_php_rs::prelude::*;

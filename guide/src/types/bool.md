@@ -23,7 +23,6 @@ enum Zval {
 ## Rust example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 #[php_function]
@@ -49,7 +48,6 @@ var_dump(test_bool(false)); // string(3) "No!"
 ## Rust example, taking by reference
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 # use ext_php_rs::types;

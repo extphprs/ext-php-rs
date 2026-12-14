@@ -20,7 +20,6 @@ behaves like `Option<i64>`. The trailing run of parameters that are nullable or
 have a default value is optional.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -52,7 +51,6 @@ The module renders the value once at load time into the stub file and into
 parameter of the function. If a key names no parameter, the build fails:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -75,7 +73,6 @@ variant of `Option<T>`, the `Option<T>` argument will be deemed a nullable
 argument rather than an optional argument.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -108,7 +105,6 @@ Otherwise the build fails with an error on the type of that parameter. If
 `optional` names no parameter, the build also fails:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -148,7 +144,6 @@ must be a parameter of the function. It has no effect before PHP 8.2, which
 introduced the attribute.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -178,7 +173,6 @@ not the last parameter is a compile error. The slice must be spelled in the
 signature; a type alias that hides the slice is not detected.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::Zval};
 
@@ -207,7 +201,6 @@ including instance methods (`&self`, `&mut self`), static methods and
 constructors.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 // Fast path: standalone functions
@@ -239,7 +232,6 @@ The only case that falls back to the runtime argument parser is when using
 variadic arguments (`&[T]`, the Rust equivalent of PHP's `...$args`):
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::{prelude::*, types::Zval};
 // Slower path: variadic arguments require runtime parsing

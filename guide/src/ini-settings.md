@@ -8,7 +8,6 @@ All PHP INI definitions must be registered with PHP to get / set their values vi
 
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 # use ext_php_rs::zend::{IniEntryDef, IniEntryDefs};
@@ -42,7 +41,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
 The INI values are stored as part of the `GlobalExecutor`, and can be accessed via the `ini_values()` function. To retrieve the value for a registered INI setting
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{
     prelude::*,

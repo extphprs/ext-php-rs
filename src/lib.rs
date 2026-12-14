@@ -7,7 +7,6 @@
 #![allow(unsafe_attr_outside_unsafe)]
 #![warn(clippy::pedantic)]
 #![cfg_attr(docs, feature(doc_cfg))]
-#![cfg_attr(windows, feature(abi_vectorcall))]
 
 pub mod alloc;
 pub mod args;

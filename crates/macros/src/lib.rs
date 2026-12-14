@@ -202,7 +202,6 @@ extern crate proc_macro;
 /// the borrow. The object stays borrowed until the end of the request.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -235,7 +234,6 @@ extern crate proc_macro;
 ///   object.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{error::Error, prelude::*, types::Zval};
 ///
@@ -269,7 +267,6 @@ extern crate proc_macro;
 /// when it is necessary:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{
 ///     prelude::*,
@@ -337,7 +334,6 @@ extern crate proc_macro;
 /// the emitter and the closure after `unset($emitter)`:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{prelude::*, types::Zval};
 ///
@@ -445,7 +441,6 @@ extern crate proc_macro;
 /// This example creates a PHP class `Human`, adding a PHP property `address`.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -468,7 +463,6 @@ extern crate proc_macro;
 /// put it in the `Redis\Exception` namespace:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{
 ///     prelude::*,
@@ -503,7 +497,6 @@ extern crate proc_macro;
 /// syntax:
 ///
 /// ```rust,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -548,7 +541,6 @@ extern crate proc_macro;
 /// The recommended workaround is to use a Rust trait for shared behavior:
 ///
 /// ```rust,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -612,7 +604,6 @@ extern crate proc_macro;
 /// interfaces, you can use the simple type form. The following example implements [`ArrayAccess`](https://www.php.net/manual/en/class.arrayaccess.php):
 ///
 /// ````rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{
 ///     prelude::*,
@@ -675,7 +666,6 @@ extern crate proc_macro;
 /// You can specify a default value using the `default` attribute:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 /// use ext_php_rs::class::RegisteredClass;
@@ -812,7 +802,6 @@ extern crate proc_macro;
 /// class using the `#[php(readonly)]` attribute:
 ///
 /// ```rust,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -880,7 +869,6 @@ extern crate proc_macro;
 /// The `readonly` attribute is compatible with other class attributes:
 ///
 /// ```rust,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 /// use ext_php_rs::flags::ClassFlags;
@@ -1030,7 +1018,6 @@ extern crate proc_macro;
 /// of integers:
 ///
 /// ````rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{prelude::*, zend::ce};
 ///
@@ -1122,7 +1109,6 @@ extern crate proc_macro;
 /// uses string keys:
 ///
 /// ````rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{prelude::*, zend::ce};
 ///
@@ -1237,7 +1223,6 @@ fn php_class_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// This example creates a PHP enum `Suit`.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1270,7 +1255,6 @@ fn php_class_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// value.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1301,7 +1285,6 @@ fn php_class_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// `#[php(allow_native_discriminants)]` attribute to your enum.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1382,7 +1365,6 @@ fn php_enum_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// Define an example trait with methods and constant:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{prelude::*, types::ZendClassObject};
 ///
@@ -1440,7 +1422,6 @@ fn php_enum_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// For built-in PHP interfaces, use the explicit form:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 /// use ext_php_rs::zend::ce;
@@ -1458,7 +1439,6 @@ fn php_enum_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// For Rust-defined interfaces, you can use the simpler type syntax:
 ///
 /// ```rust,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1483,7 +1463,6 @@ fn php_enum_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// extend those parent interfaces:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1533,7 +1512,6 @@ fn php_enum_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// ## Example
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1794,7 +1772,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// parameters that are nullable or have a default value is optional.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1827,7 +1804,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// parameter, the build fails:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1850,7 +1826,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// argument rather than an optional argument.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1883,7 +1858,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// `optional` names no parameter, the build also fails:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1923,7 +1897,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// which introduced the attribute.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -1953,7 +1926,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// signature; a type alias that hides the slice is not detected.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{prelude::*, types::Zval};
 ///
@@ -1982,7 +1954,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// constructors.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// # use ext_php_rs::prelude::*;
 /// // Fast path: standalone functions
@@ -2014,7 +1985,6 @@ fn php_interface_internal(args: TokenStream2, input: TokenStream2) -> TokenStrea
 /// variadic arguments (`&[T]`, the Rust equivalent of PHP's `...$args`):
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// # use ext_php_rs::{prelude::*, types::Zval};
 /// // Slower path: variadic arguments require runtime parsing
@@ -2067,7 +2037,6 @@ fn php_function_internal(args: TokenStream2, input: TokenStream2) -> TokenStream
 /// ## Examples
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -2173,7 +2142,6 @@ fn php_const_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// ## Usage
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{
 ///     prelude::*,
@@ -2438,7 +2406,6 @@ fn php_module_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 
 /// `name`, `change_case` and `vis` options. The default visibility is `public`.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// # use ext_php_rs::prelude::*;
 /// #[php_class]
@@ -2511,7 +2478,6 @@ fn php_module_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 
 /// define a constant for the maximum age of a `Human`.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{prelude::*, types::ZendClassObject};
 ///
@@ -2613,7 +2579,6 @@ fn php_impl_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 {
 /// ## Usage
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -2717,7 +2682,6 @@ fn php_impl_interface_internal(args: TokenStream2, input: TokenStream2) -> Token
 /// as the return type is an integer-boolean union.
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::{
 ///     prelude::*,
@@ -2777,7 +2741,6 @@ fn php_extern_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 
 /// ### Examples
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -2828,7 +2791,6 @@ fn php_extern_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 
 /// Another example involving generics:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -2875,7 +2837,6 @@ fn php_extern_internal(args: TokenStream2, input: TokenStream2) -> TokenStream2 
 /// Basic example showing the importance of variant ordering and default field:
 ///
 /// ```rust,no_run,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// # extern crate ext_php_rs;
 /// use ext_php_rs::prelude::*;
 ///
@@ -2940,7 +2901,6 @@ fn zval_convert_derive_internal(input: TokenStream2) -> TokenStream2 {
 /// ## Examples
 ///
 /// ```rust,ignore
-/// # #![cfg_attr(windows, feature(abi_vectorcall))]
 /// use ext_php_rs::zend_fastcall;
 ///
 /// zend_fastcall! {

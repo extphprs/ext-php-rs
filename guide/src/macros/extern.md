@@ -37,7 +37,6 @@ parameter `offset` is an [`Option<i64>`], and the return value is a [`Zval`]
 as the return type is an integer-boolean union.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{
     prelude::*,

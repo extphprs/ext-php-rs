@@ -1,5 +1,4 @@
 #![allow(missing_docs, clippy::must_use_candidate)]
-#![cfg_attr(windows, feature(abi_vectorcall))]
 use ext_php_rs::{constant::IntoConst, prelude::*, types::ZendClassObject, zend::ce};
 
 #[derive(Debug)]

@@ -3,7 +3,6 @@
 //! Build: `cargo build --example observer --features observer`
 
 #![allow(missing_docs, clippy::must_use_candidate)]
-#![cfg_attr(windows, feature(abi_vectorcall))]
 
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;

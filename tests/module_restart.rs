@@ -1,7 +1,6 @@
 //! A SAPI can shut the module down and start it again in the same process:
 //! `FrankenPHP` does on `POST /frankenphp/workers/restart` and on
 //! `opcache_reset()`. Every MINIT must register the module again.
-#![cfg_attr(windows, feature(abi_vectorcall))]
 #![cfg(all(feature = "embed", feature = "closure"))]
 #![allow(
     missing_docs,

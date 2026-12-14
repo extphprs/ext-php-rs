@@ -19,7 +19,6 @@ fail.
 ## Rust example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 #[php_function]
@@ -49,7 +48,6 @@ values are stored with sequential integer keys (0, 1, 2, ...).
 ## Rust example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 use std::collections::HashSet;
@@ -85,7 +83,6 @@ keys (0, 1, 2, ...) in sorted order.
 ## Rust example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 use std::collections::BTreeSet;

@@ -6,7 +6,6 @@ You can use the `try_from_function` and `try_from_method` methods to obtain a Fu
 It's heavily recommended you reuse returned `Function` objects, to avoid the overhead of looking up the function/method name.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 

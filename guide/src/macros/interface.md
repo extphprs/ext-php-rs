@@ -37,7 +37,6 @@ constants are always public, so `vis` is a compile error here. See
 Define an example trait with methods and constant:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendClassObject};
 
@@ -93,7 +92,6 @@ A leading `\` in `stub = "..."` is optional.
 For built-in PHP interfaces, use the explicit form:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::ce;
@@ -111,7 +109,6 @@ trait MyExceptionInterface {
 For Rust-defined interfaces, you can use the simpler type syntax:
 
 ```rust,ignore
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -135,7 +132,6 @@ You can also use Rust's trait bound syntax. When a trait marked with `#[php_inte
 has supertraits, the PHP interface will automatically extend those parent interfaces:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -183,7 +179,6 @@ on the class. You don't need to duplicate them in a separate `#[php_impl]` block
 ## Example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 

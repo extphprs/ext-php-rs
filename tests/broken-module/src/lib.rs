@@ -1,6 +1,5 @@
 //! An extension whose `ModuleBuilder` cannot become a module entry: one function
 //! name carries a NUL byte. Loading it must fail MINIT, not abort the process.
-#![cfg_attr(windows, feature(abi_vectorcall))]
 #![allow(missing_docs)]
 
 use ext_php_rs::builders::FunctionBuilder;

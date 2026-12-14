@@ -1,4 +1,3 @@
-#![cfg_attr(windows, feature(abi_vectorcall))]
 #![allow(
     clippy::must_use_candidate,
     clippy::missing_panics_doc,

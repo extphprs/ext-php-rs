@@ -18,7 +18,6 @@ object.
 ### Calling a method
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendObject};
 
@@ -38,7 +37,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
 ### Taking an object reference
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendObject};
 
@@ -59,7 +57,6 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
 ### Creating a new object
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendObject, boxed::ZBox};
 
@@ -99,7 +96,6 @@ There are two types of lazy objects:
 ### Introspection APIs
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendObject};
 
@@ -142,7 +138,6 @@ Available introspection methods:
 You can also check if a class supports lazy objects using `ClassEntry::can_be_lazy()`:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, zend::ClassEntry};
 
@@ -166,7 +161,6 @@ ext-php-rs = { version = "0.15", features = ["closure"] }
 ```
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendObject, boxed::ZBox};
 

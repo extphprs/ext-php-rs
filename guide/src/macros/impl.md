@@ -198,7 +198,6 @@ Constants are defined as regular Rust `impl` constants. Any type that implements
 `change_case` and `vis` options. The default visibility is `public`.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 #[php_class]
@@ -271,7 +270,6 @@ constructor, as well as getters for the properties. We will also define a
 constant for the maximum age of a `Human`.
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::{prelude::*, types::ZendClassObject};
 

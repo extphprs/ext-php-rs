@@ -1,5 +1,4 @@
 //! Sapi Tests
-#![cfg_attr(windows, feature(abi_vectorcall))]
 #![cfg(feature = "embed")]
 #![allow(
     missing_docs,

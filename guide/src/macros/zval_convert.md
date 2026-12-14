@@ -14,7 +14,6 @@ all generics types.
 ### Examples
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -65,7 +64,6 @@ var_dump(give_object());
 Another example involving generics:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 
@@ -111,7 +109,6 @@ also accepts an integer, the integer variants must come before it.
 Basic example showing the importance of variant ordering and default field:
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 use ext_php_rs::prelude::*;
 

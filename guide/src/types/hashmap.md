@@ -28,7 +28,6 @@ Converting from a `HashMap` to a zval is valid when the key implements
 ## Rust example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 # use std::collections::HashMap;
@@ -143,7 +142,6 @@ If you need to accept both string and integer keys, use `ArrayKey` as the key ty
 ### Rust example
 
 ```rust,no_run
-# #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
 # use ext_php_rs::types::ArrayKey;
