@@ -2930,8 +2930,10 @@ fn zval_convert_derive_internal(input: TokenStream2) -> TokenStream2 {
 /// Defines an `extern` function with the calling convention of
 /// `ZEND_FASTCALL` for the target.
 ///
-/// PHP uses `vectorcall` on Windows and `fastcall` on 32-bit x86. All other
-/// targets use the C calling convention.
+/// PHP uses `fastcall` on 32-bit x86 and the C calling convention elsewhere,
+/// except on Windows where it uses `vectorcall`. For functions that only take
+/// and return integers and pointers, `vectorcall` passes arguments like
+/// `fastcall` on 32-bit x86 and like the C calling convention elsewhere.
 ///
 /// This macro wraps a function and applies the correct calling convention.
 ///
@@ -2948,15 +2950,14 @@ fn zval_convert_derive_internal(input: TokenStream2) -> TokenStream2 {
 /// }
 /// ```
 ///
-/// On Windows, this function has the signature `pub extern "vectorcall"
-/// fn(i32, i32) -> i32`. On 32-bit x86 Linux, it is `pub extern "fastcall"
+/// On 32-bit x86, this function has the signature `pub extern "fastcall"
 /// fn(i32, i32) -> i32`. On other targets, it is `pub extern "C" fn(i32, i32)
 /// -> i32`.
 ///
 /// ## Support
 ///
-/// The `vectorcall` ABI is currently only supported on Windows with nightly
-/// Rust and the `abi_vectorcall` feature enabled.
+/// Only use this macro for functions that take and return integers and
+/// pointers: floats and SIMD vectors are passed differently by `vectorcall`.
 #[proc_macro]
 pub fn zend_fastcall(input: TokenStream) -> TokenStream {
     zend_fastcall_internal(input.into()).into()

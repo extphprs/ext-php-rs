@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use ext_php_rs_build::{Arch, PHPBuild, PHPInfo, find_php};
+use ext_php_rs_build::{Arch, PHPBuild, PHPInfo, find_php, replace_vectorcall_abi};
 use std::{
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -91,7 +91,13 @@ impl PHPProvider for Provider {
 
         const MARKER: &str = "__EXT_PHP_RS_LINK__";
 
-        let mut result = bindings;
+        let target_arch = std::env::var("CARGO_CFG_TARGET_ARCH")?;
+        let zend_fastcall_abi = if target_arch == "x86" {
+            "fastcall"
+        } else {
+            "C"
+        };
+        let mut result = replace_vectorcall_abi(&bindings, zend_fastcall_abi)?;
         for pattern in ["extern \"C\" {", "extern \"fastcall\" {"] {
             result = result.replace(pattern, &format!("{MARKER} {pattern}"));
         }

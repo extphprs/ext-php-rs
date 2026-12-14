@@ -10,25 +10,17 @@ use std::{ffi::CString, mem, ptr};
 
 /// Function representation in Rust, with the ABI of `ZEND_FASTCALL`. Define
 /// one with [`zend_fastcall!`](crate::zend_fastcall).
-#[cfg(windows)]
-pub type FunctionHandler =
-    extern "vectorcall" fn(execute_data: &mut ExecuteData, retval: &mut Zval);
-/// Function representation in Rust, with the ABI of `ZEND_FASTCALL`. Define
-/// one with [`zend_fastcall!`](crate::zend_fastcall).
-#[cfg(all(not(windows), target_arch = "x86"))]
+#[cfg(target_arch = "x86")]
 pub type FunctionHandler = extern "fastcall" fn(execute_data: &mut ExecuteData, retval: &mut Zval);
 /// Function representation in Rust, with the ABI of `ZEND_FASTCALL`. Define
 /// one with [`zend_fastcall!`](crate::zend_fastcall).
-#[cfg(not(any(windows, target_arch = "x86")))]
+#[cfg(not(target_arch = "x86"))]
 pub type FunctionHandler = extern "C" fn(execute_data: &mut ExecuteData, retval: &mut Zval);
 
-#[cfg(windows)]
-type FunctionPointerHandler =
-    extern "vectorcall" fn(execute_data: *mut ExecuteData, retval: *mut Zval);
-#[cfg(all(not(windows), target_arch = "x86"))]
+#[cfg(target_arch = "x86")]
 type FunctionPointerHandler =
     extern "fastcall" fn(execute_data: *mut ExecuteData, retval: *mut Zval);
-#[cfg(not(any(windows, target_arch = "x86")))]
+#[cfg(not(target_arch = "x86"))]
 type FunctionPointerHandler = extern "C" fn(execute_data: *mut ExecuteData, retval: *mut Zval);
 
 /// Builder for registering a function in PHP.

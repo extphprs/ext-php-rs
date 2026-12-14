@@ -33,6 +33,10 @@ use std::fmt::Display;
 
 use anyhow::{Context, Error, Result, bail};
 
+mod vectorcall;
+
+pub use vectorcall::replace_vectorcall_abi;
+
 /// Finds the location of an executable `name`.
 #[must_use]
 pub fn find_executable(name: &str) -> Option<PathBuf> {

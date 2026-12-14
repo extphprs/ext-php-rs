@@ -104,10 +104,9 @@ jobs:
         clang: ["15", "21"]
         phpts: [ts, nts]
         exclude:
-          # ext-php-rs requires nightly Rust when on Windows.
-          - os: windows-latest
-            rust: stable
           - os: macos-latest
+            rust: nightly
+          - os: windows-latest
             rust: nightly
           - os: ${{ startsWith(github.head_ref, 'release-plz-') && 'macos-latest' || 'none' }}
           - os: macos-latest

@@ -17,6 +17,7 @@ categories = ["development-tools::build-utils"]
 [dependencies]
 anyhow = "1"
 cc = "1.2"
+syn = { version = "2", features = ["full", "visit"] }
 
 [lints.rust]
 missing_docs = "warn"

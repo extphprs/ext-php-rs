@@ -14,16 +14,13 @@ pub fn parser(input: &ItemFn) -> TokenStream {
         }
         item
     };
-    let vectorcall = with_abi("vectorcall");
     let fastcall = with_abi("fastcall");
     let c = with_abi("C");
 
     quote! {
-        #[cfg(windows)]
-        #vectorcall
-        #[cfg(all(not(windows), target_arch = "x86"))]
+        #[cfg(target_arch = "x86")]
         #fastcall
-        #[cfg(not(any(windows, target_arch = "x86")))]
+        #[cfg(not(target_arch = "x86"))]
         #c
     }
 }
