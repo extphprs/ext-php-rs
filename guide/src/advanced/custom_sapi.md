@@ -122,6 +122,16 @@ The returned `SapiModule` can then be passed to `sapi_startup()` and
 value (`sapi_module = *sf`), so a local variable is enough: keep it alive until
 `sapi_shutdown()` has returned and pass `&raw mut module`.
 
+`php_module_startup()` takes other arguments before PHP 8.2.
+`ext_php_rs::embed::module_startup` works on every PHP version:
+
+```rust,ignore
+unsafe {
+    sapi_startup(&raw mut module);
+    assert!(ext_php_rs::embed::module_startup(&raw mut module, get_module()));
+}
+```
+
 The builder places the SAPI's `name`, `pretty_name`, `executable_location` and
 `php_ini_path_override` strings on the heap. PHP never frees them, so after
 `sapi_shutdown()` reclaim them with `ext_php_rs::embed::cleanup_sapi_allocations`

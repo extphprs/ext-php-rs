@@ -14,10 +14,11 @@ use std::{
 use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::embed::{
     Embed, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup,
+    module_startup,
 };
 use ext_php_rs::ffi::{
     MODULE_PERSISTENT, ZEND_RESULT_CODE_FAILURE, ZEND_RESULT_CODE_SUCCESS, php_module_shutdown,
-    php_module_startup, php_request_shutdown, php_request_startup, sapi_shutdown, sapi_startup,
+    php_request_shutdown, php_request_startup, sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::{SapiGlobals, SapiModule, SapiRequestInfo, set_header, try_catch_first};
@@ -83,10 +84,7 @@ fn run_module_once() -> Lifecycle {
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
-        assert_eq!(
-            php_module_startup(sapi, get_module()),
-            ZEND_RESULT_CODE_SUCCESS
-        );
+        assert!(module_startup(sapi, get_module()));
     }
 
     SAPI_ACTIVATIONS.store(0, Ordering::Relaxed);
@@ -144,10 +142,7 @@ fn failed_startup_leaves_sapi_handler() -> bool {
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
-        assert_eq!(
-            php_module_startup(sapi, std::ptr::null_mut()),
-            ZEND_RESULT_CODE_SUCCESS
-        );
+        assert!(module_startup(sapi, std::ptr::null_mut()));
     }
 
     FAIL_STARTUP.store(true, Ordering::Relaxed);

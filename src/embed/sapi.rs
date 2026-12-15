@@ -4,13 +4,40 @@
 use std::ffi::CString;
 use std::ptr;
 
-use crate::ffi::sapi_module_struct;
+use crate::ffi::{ZEND_RESULT_CODE_SUCCESS, php_module_startup, sapi_module_struct};
+use crate::zend::ModuleEntry;
 
 /// A Zend module entry, also known as an extension.
 pub type SapiModule = sapi_module_struct;
 
 unsafe impl Send for SapiModule {}
 unsafe impl Sync for SapiModule {}
+
+/// Starts the PHP engine for `sapi`, and registers `module` as one more
+/// extension when it is not null.
+///
+/// It calls `php_module_startup`, whose signature changed in PHP 8.2. Returns
+/// whether PHP started.
+///
+/// # Safety
+///
+/// * `sapi_startup` must have been called with `sapi` before, and PHP must not
+///   be started yet.
+/// * `module` must be null or point to a module entry that lives until
+///   `php_module_shutdown`, such as the one of `get_module()`.
+pub unsafe fn module_startup(sapi: *mut SapiModule, module: *mut ModuleEntry) -> bool {
+    cfg_if::cfg_if! {
+        if #[cfg(php82)] {
+            // SAFETY: the caller upholds the contract of `php_module_startup`.
+            let result = unsafe { php_module_startup(sapi, module) };
+        } else {
+            // SAFETY: as above. PHP 8.1 takes an array of modules and its length,
+            // and a single module is an array of one.
+            let result = unsafe { php_module_startup(sapi, module, u32::from(!module.is_null())) };
+        }
+    }
+    result == ZEND_RESULT_CODE_SUCCESS
+}
 
 /// Frees the string allocations that
 /// [`SapiBuilder`](crate::builders::SapiBuilder) placed inside a

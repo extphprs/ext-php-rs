@@ -251,12 +251,17 @@ jobs:
       matrix:
         include:
           - phpts: nts
+            php_version: "8.6"
             label: NTS
           - phpts: ts
+            php_version: "8.6"
             label: TS
+          # The oldest supported PHP, whose SAPI and embed API differ.
+          - phpts: nts
+            php_version: "8.1"
+            label: NTS, PHP 8.1
     env:
       clang: "17"
-      php_version: "8.6"
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -265,7 +270,7 @@ jobs:
         if: matrix.phpts == 'nts'
         uses: shivammathur/setup-php@v2
         with:
-          php-version: ${{ env.php_version }}
+          php-version: ${{ matrix.php_version }}
         env:
           debug: true
 
@@ -273,7 +278,7 @@ jobs:
         if: matrix.phpts == 'ts'
         # setup-php does not provide a ZTS embed package on Ubuntu.
         run: |
-          PHP_VERSION="${{ env.php_version }}"
+          PHP_VERSION="${{ matrix.php_version }}"
           PHP_VERSION="${PHP_VERSION//./}"
           KEY_FILE="/etc/apt/keyrings/henderkes${PHP_VERSION}.asc"
           REPO_LINE="deb [signed-by=${KEY_FILE}] https://pkg.henderkes.com/api/packages/${PHP_VERSION}/debian php-zts main"
@@ -301,7 +306,7 @@ jobs:
             echo "deb [signed-by=/usr/share/keyrings/sury-php.gpg] https://packages.sury.org/php/ $(. /etc/os-release && echo "$VERSION_CODENAME") main" | sudo tee /etc/apt/sources.list.d/sury-php.list
           fi
           sudo apt-get update -y
-          sudo apt-get install -y libphp${{ env.php_version }}-embed
+          sudo apt-get install -y libphp${{ matrix.php_version }}-embed
 
       - name: Install cargo-expand
         uses: dtolnay/install@cargo-expand
@@ -336,7 +341,7 @@ jobs:
         if: matrix.phpts == 'ts'
         # ext-php-rs links embed builds with `-lphp`, so provide a generic soname.
         run: |
-          PHP_VERSION="${{ env.php_version }}"
+          PHP_VERSION="${{ matrix.php_version }}"
           PHP_VERSION="${PHP_VERSION//./}"
           PHP_ZTS_LIB_DIR="${RUNNER_TEMP}/php-zts-lib"
 

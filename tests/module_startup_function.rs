@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::embed::{
     Embed, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup,
+    module_startup,
 };
 use ext_php_rs::ffi::{
-    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
-    php_request_startup, sapi_shutdown, sapi_startup,
+    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_request_shutdown, php_request_startup,
+    sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::try_catch_first;
@@ -45,10 +46,7 @@ fn test_builder_startup_function_runs_at_minit() {
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
-        assert_eq!(
-            php_module_startup(sapi, get_module()),
-            ZEND_RESULT_CODE_SUCCESS
-        );
+        assert!(module_startup(sapi, get_module()));
     }
 
     assert_eq!(BUILDER_STARTUPS.load(Ordering::SeqCst), 1);

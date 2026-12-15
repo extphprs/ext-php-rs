@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::embed::{
     Embed, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup,
+    module_startup,
 };
 use ext_php_rs::ffi::{
-    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
-    php_request_startup, sapi_shutdown, sapi_startup,
+    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_request_shutdown, php_request_startup,
+    sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
@@ -82,10 +83,7 @@ fn run_module_once() -> [usize; 3] {
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
-        assert_eq!(
-            php_module_startup(sapi, get_module()),
-            ZEND_RESULT_CODE_SUCCESS
-        );
+        assert!(module_startup(sapi, get_module()));
     }
 
     assert_eq!(unsafe { php_request_startup() }, ZEND_RESULT_CODE_SUCCESS);

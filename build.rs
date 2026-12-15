@@ -328,6 +328,14 @@ fn main() -> Result<()> {
         .into_iter()
         .filter(|p| p.file_stem() != Some(std::ffi::OsStr::new("closure")))
         .collect();
+    // Lazy objects are a PHP 8.4 API.
+    let test_md: Vec<_> = test_md
+        .into_iter()
+        .filter(|p| {
+            ApiVersion::try_from(build.api_version).is_ok_and(|v| v >= ApiVersion::Php84)
+                || p.file_stem() != Some(std::ffi::OsStr::new("lazy_objects"))
+        })
+        .collect();
     skeptic::generate_doc_tests(&test_md);
 
     Ok(())

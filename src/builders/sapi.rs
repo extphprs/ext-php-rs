@@ -458,7 +458,16 @@ pub type SapiRegisterServerVariablesFunc = extern "C" fn(vars: *mut Zval);
 pub type SapiLogMessageFunc = extern "C" fn(message: *const c_char, syslog_type_int: c_int);
 
 /// A function to be called when PHP gets the request time
+///
+/// It writes the time to `time` and returns `SUCCESS`.
+#[cfg(php82)]
 pub type SapiRequestTimeFunc = extern "C" fn(time: *mut f64) -> c_int;
+
+/// A function to be called when PHP gets the request time
+///
+/// It returns the time. PHP 8.2 changed this signature.
+#[cfg(not(php82))]
+pub type SapiRequestTimeFunc = extern "C" fn() -> f64;
 
 /// A function to be called when PHP terminates the process
 pub type SapiTerminateProcessFunc = extern "C" fn();
@@ -534,8 +543,13 @@ mod test {
     }
     extern "C" fn test_register_server_variables(_vars: *mut Zval) {}
     extern "C" fn test_log_message(_message: *const c_char, _syslog_type_int: c_int) {}
+    #[cfg(php82)]
     extern "C" fn test_get_request_time(_time: *mut f64) -> c_int {
         0
+    }
+    #[cfg(not(php82))]
+    extern "C" fn test_get_request_time() -> f64 {
+        0.0
     }
     extern "C" fn test_terminate_process() {}
     extern "C" fn test_get_target_uid(_uid: *mut uid_t) -> c_int {

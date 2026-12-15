@@ -12,12 +12,12 @@ use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::embed::{
     Embed, RequestInfo, Sapi, SapiHeader, SapiHeaders, SendHeadersResult, ServerContext,
     ServerVarRegistrar, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown,
-    ext_php_rs_sapi_startup, worker_request_shutdown, worker_request_startup,
+    ext_php_rs_sapi_startup, module_startup, worker_request_shutdown, worker_request_startup,
     worker_reset_superglobals,
 };
 use ext_php_rs::ffi::{
-    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
-    php_request_startup, sapi_shutdown, sapi_startup,
+    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_request_shutdown, php_request_startup,
+    sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::php_eval;
 use ext_php_rs::prelude::*;
@@ -82,7 +82,7 @@ fn test_sapi() {
     }
 
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let result = unsafe { php_request_startup() };
@@ -144,7 +144,7 @@ fn test_default_sapi_error_formats_arguments() {
         sapi_startup(sapi);
     }
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let result = unsafe { php_request_startup() };
@@ -228,7 +228,7 @@ fn test_sapi_multithread() {
     }
 
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let results = Arc::new(Mutex::new(Vec::new()));
@@ -412,7 +412,7 @@ fn test_php_thread_guard_drop() {
         sapi_startup(sapi);
     }
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let handle = thread::spawn(|| {
@@ -467,7 +467,7 @@ fn test_server_var_registrar() {
         sapi_startup(sapi);
     }
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let result = unsafe { php_request_startup() };
@@ -517,7 +517,7 @@ fn test_sapi_trait_lifecycle() {
         sapi_startup(sapi);
     }
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let result = unsafe { php_request_startup() };
@@ -563,7 +563,7 @@ fn test_worker_request_cycle() {
         sapi_startup(sapi);
     }
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let result = unsafe { php_request_startup() };
@@ -612,7 +612,7 @@ fn test_worker_request_cycle_does_not_leak() {
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
     assert_eq!(unsafe { php_request_startup() }, ZEND_RESULT_CODE_SUCCESS);
 
@@ -677,7 +677,7 @@ fn test_worker_recovers_after_failed_request() {
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
     assert_eq!(unsafe { php_request_startup() }, ZEND_RESULT_CODE_SUCCESS);
 
@@ -752,7 +752,7 @@ fn test_full_sapi_worker_flow() {
         sapi_startup(sapi);
     }
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let handle = thread::spawn(move || {
@@ -825,7 +825,7 @@ fn test_sapi_trait_captures_headers() {
         sapi_startup(sapi);
     }
     unsafe {
-        php_module_startup(sapi, module);
+        assert!(module_startup(sapi, module));
     }
 
     let handle = thread::spawn(move || {

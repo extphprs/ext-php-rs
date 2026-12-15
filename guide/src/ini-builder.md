@@ -36,7 +36,7 @@ unsafe { sapi_startup(&raw mut sapi) };
 
 // Hand the INI entries to PHP before the engine starts.
 sapi.ini_entries = builder.finish().as_ptr();
-unsafe { php_module_startup(&raw mut sapi, get_module()) };
+unsafe { ext_php_rs::embed::module_startup(&raw mut sapi, get_module()) };
 # }
 ```
 

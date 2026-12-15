@@ -28,7 +28,7 @@ use std::ptr::null_mut;
 
 pub use context::{RequestInfo, ServerContext};
 pub use ffi::*;
-pub use sapi::{SapiModule, cleanup_sapi_allocations};
+pub use sapi::{SapiModule, cleanup_sapi_allocations, module_startup};
 pub use sapi_trait::{Sapi, SapiHeader, SapiHeaders, SendHeadersResult};
 pub use server_vars::ServerVarRegistrar;
 pub use thread::PhpThreadGuard;
@@ -130,6 +130,10 @@ impl Embed {
         }));
 
         unsafe { zend_destroy_file_handle(&raw mut file_handle) }
+
+        // Before PHP 8.2, `php_execute_script` returns an `int`: 1 on success.
+        #[cfg(not(php82))]
+        let exec_result = exec_result.map(|executed| executed != 0);
 
         match exec_result {
             Err(err) => Err(EmbedError::CatchError(err)),
