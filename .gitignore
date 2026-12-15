@@ -1,5 +1,6 @@
 /target
 /tests/static-link/target
+/tests/php-binary/target
 Cargo.lock
 /.vscode
 /.idea

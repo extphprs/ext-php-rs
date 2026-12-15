@@ -1,0 +1,14 @@
+[package]
+name = "php-binary"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not a member of the main workspace: building it compiles php-src.
+[workspace]
+
+[dependencies]
+ext-php-rs = { path = "../..", features = ["embed"] }
+
+[build-dependencies]
+ext-php-rs-build = { path = "../../crates/php-build" }
