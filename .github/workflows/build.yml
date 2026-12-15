@@ -448,6 +448,112 @@ jobs:
       - name: Link four extensions into php-src and run them
         run: tests/static-link/run.sh php-src ${{ matrix.glue_flags }}
 
+  test-php-binary:
+    name: Build a binary with PHP linked in (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            php_version: "8.2"
+            phpts: nts
+            debug: false
+            label: Linux, PHP 8.2
+          - os: ubuntu-latest
+            php_version: "8.6"
+            phpts: nts
+            debug: true
+            label: Linux, PHP 8.6 debug
+          - os: ubuntu-latest
+            php_version: "8.6"
+            phpts: ts
+            debug: false
+            label: Linux, PHP 8.6 ZTS
+          - os: macos-latest
+            php_version: "8.6"
+            phpts: nts
+            debug: false
+            label: macOS, PHP 8.6
+    env:
+      clang: "21"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # PhpBinaryBuild compiles the version, ZTS and debug modes of the
+      # `php-config` that ext-php-rs uses.
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php_version }}
+        env:
+          phpts: ${{ matrix.phpts }}
+          debug: ${{ matrix.debug }}
+
+      # The `embed` feature of ext-php-rs needs the headers of the embed SAPI,
+      # which the macOS PHP packages do not have. Build a minimal PHP with it,
+      # and let ext-php-rs and PhpBinaryBuild use it.
+      - name: Build a PHP with the embed SAPI (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          version=$(php -r 'echo PHP_VERSION;')
+          curl -fsSL "https://www.php.net/distributions/php-${version}.tar.xz" | tar xJ -C "${RUNNER_TEMP}"
+          cd "${RUNNER_TEMP}/php-${version}"
+          ./configure --prefix="${RUNNER_TEMP}/php-embed" --enable-embed=static --disable-all \
+            --disable-cgi --disable-phpdbg --without-pear
+          make -j"$(sysctl -n hw.ncpu)"
+          make install
+          echo "PHP_CONFIG=${RUNNER_TEMP}/php-embed/bin/php-config" >> "${GITHUB_ENV}"
+
+      # phpize builds the shared extensions that the test loads.
+      - name: Install autoconf (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y autoconf
+
+      - name: Install autoconf (macOS)
+        if: runner.os == 'macOS'
+        run: brew install autoconf
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Cache cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
+          workspaces: tests/php-binary -> target
+
+      - name: Cache LLVM and Clang
+        id: cache-llvm
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/llvm-${{ env.clang }}
+          key: ubuntu-latest-llvm-${{ env.clang }}
+
+      - name: Setup LLVM & Clang
+        id: clang
+        if: runner.os == 'Linux'
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: ${{ env.clang }}
+          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
+          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
+
+      - name: Configure Clang
+        if: runner.os == 'Linux'
+        run: echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> "${GITHUB_ENV}"
+
+      - name: Build and run the binary
+        # Keep the PHP build out of `target/`, which rust-cache prunes and
+        # shares between the matrix entries.
+        env:
+          EXT_PHP_RS_BINARY_CACHE: ${{ runner.temp }}/ext-php-rs-binary
+        run: tests/php-binary/run.sh
+
   test-frankenphp:
     name: Test with FrankenPHP (PHP ${{ matrix.php }})
     runs-on: ubuntu-latest

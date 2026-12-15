@@ -33,6 +33,10 @@ use std::fmt::Display;
 
 use anyhow::{Context, Error, Result, bail};
 
+mod binary;
+
+pub use binary::{PhpBinaryBuild, PhpInstall};
+
 /// Finds the location of an executable `name`.
 #[must_use]
 pub fn find_executable(name: &str) -> Option<PathBuf> {
