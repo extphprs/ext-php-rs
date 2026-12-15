@@ -77,8 +77,8 @@ static RUN_FN_LOCK: RwLock<()> = RwLock::new(());
 impl Embed {
     /// Run a php script from a file
     ///
-    /// This function will only work correctly when used inside the `Embed::run`
-    /// function otherwise behavior is unexpected
+    /// PHP must run a request: call it inside [`Embed::run`], or after
+    /// `php_request_startup` in a custom SAPI. otherwise behavior is unexpected
     ///
     /// # Returns
     ///
@@ -201,8 +201,8 @@ impl Embed {
 
     /// Evaluate a php code
     ///
-    /// This function will only work correctly when used inside the `Embed::run`
-    /// function
+    /// PHP must run a request: call it inside [`Embed::run`], or after
+    /// `php_request_startup` in a custom SAPI.
     ///
     /// # Returns
     ///

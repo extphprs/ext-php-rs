@@ -50,6 +50,17 @@ static mut LAST_OUTPUT: String = String::new();
 static SAPI_TEST_MUTEX: Mutex<()> = Mutex::new(());
 
 extern "C" fn output_tester(str: *const c_char, str_length: usize) -> usize {
+    if str.is_null() || str_length == 0 {
+        return 0;
+    }
+    // SAFETY: `from_raw_parts` needs `str` non-null, valid for reads of
+    // `str_length` initialized bytes of one allocation, and not mutated while
+    // `char` lives. `str` is non-null by the check above. The SAPI `ub_write`
+    // contract gives the rest: `str` points to `str_length` bytes of an output
+    // buffer that PHP does not touch during the call.
+    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L228-L233
+    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
+    // `u8` has alignment 1, and one allocation is at most `isize::MAX` bytes.
     let char = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
     let string = String::from_utf8_lossy(char);
 
@@ -60,6 +71,11 @@ extern "C" fn output_tester(str: *const c_char, str_length: usize) -> usize {
     };
 
     str_length
+}
+
+#[test]
+fn output_tester_ignores_a_null_buffer() {
+    assert_eq!(output_tester(std::ptr::null(), 0), 0);
 }
 
 #[test]
