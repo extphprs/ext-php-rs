@@ -364,6 +364,7 @@ fn reference_php() -> Result<Reference> {
     };
     let version = php_config_output(&php_config, "--version")?;
     let includes = includes(&php_config)?;
+    crate::emit_rerun_if_changed(includes.iter().chain([&php_config]));
     let zend = zend_config(&includes)?;
     let build = PHPBuild::from_headers(includes)?;
     Ok(Reference {

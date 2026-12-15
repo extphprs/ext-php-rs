@@ -5,11 +5,28 @@
 # extensions as shared libraries with the phpize of that PHP, and checks that
 # the binary loads them. zend_test calls PHP functions that the binary does not
 # use itself. LD_BIND_NOW makes a missing one fail at load time.
+# It also checks that the build script reruns when `php-config` changes, as
+# when PHP is rebuilt in place.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+mkdir "$work/bin"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "${PHP_CONFIG:-$(command -v php-config)}" >"$work/bin/php-config"
+chmod +x "$work/bin/php-config"
+export PHP_CONFIG="$work/bin/php-config"
 
 cargo build --manifest-path "$here/Cargo.toml"
+touch "$PHP_CONFIG"
+log=$(cargo build --manifest-path "$here/Cargo.toml" -v 2>&1)
+if ! grep -Eq '/build/php-binary[-/][0-9a-f]+/(out/)?build[-_]script[-_]build`' <<<"$log"; then
+  echo "php-binary: the build script did not rerun after php-config changed" >&2
+  exit 1
+fi
+echo "php-binary: the build script reruns after php-config changed"
+
 binary="$here/target/debug/php-binary"
 "$binary"
 
@@ -25,8 +42,6 @@ fi
 echo "php-binary: no PHP shared library"
 
 { read -r prefix; read -r source; } < <("$binary" paths)
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 for ext in calendar zend_test; do
   cp -R "$source/ext/$ext" "$work/$ext"
   (
