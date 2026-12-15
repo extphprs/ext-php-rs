@@ -60,7 +60,9 @@ to `php_module_startup`, so PHP registers it like a bundled extension:
 ```rust,ignore
 use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::embed::{Embed, ext_php_rs_sapi_startup};
-use ext_php_rs::ffi::{php_module_startup, php_request_startup, sapi_startup};
+use ext_php_rs::ffi::{
+    ZEND_RESULT_CODE_SUCCESS, php_module_startup, php_request_startup, sapi_startup,
+};
 use ext_php_rs::prelude::*;
 use ext_php_rs::zend::try_catch_first;
 
@@ -79,11 +81,18 @@ fn main() {
         .php_ini_ignore(1)
         .build()
         .unwrap();
+    // SAFETY: this is the first PHP call, and `main` runs once. PHP copies
+    // `sapi` and keeps no pointer to it. Its strings stay allocated until
+    // `cleanup_sapi_allocations`, after `sapi_shutdown`. The request starts
+    // only when the module started.
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(&raw mut sapi);
-        php_module_startup(&raw mut sapi, get_module());
-        php_request_startup();
+        assert_eq!(
+            php_module_startup(&raw mut sapi, get_module()),
+            ZEND_RESULT_CODE_SUCCESS
+        );
+        assert_eq!(php_request_startup(), ZEND_RESULT_CODE_SUCCESS);
     }
 
     // `try_catch_first` catches a PHP fatal error.
