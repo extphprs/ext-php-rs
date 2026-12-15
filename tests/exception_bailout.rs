@@ -58,6 +58,8 @@ const MESSAGE_LEN: usize = 1 << 20;
 fn leaked_by_bailout(exception: fn() -> PhpException) -> Option<usize> {
     // `Embed::run` returns `None`, the default, if the closure doesn't finish.
     Embed::run(|| {
+        Embed::eval("ini_set('log_errors', '0')").expect("log_errors is set");
+        Embed::eval("ini_set('display_errors', '0')").expect("display_errors is set");
         let mut leaked = 0;
         for _ in 0..2 {
             let before = OUTSTANDING.load(Ordering::SeqCst);

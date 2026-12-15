@@ -1,10 +1,13 @@
 name: coverage
 on:
   push:
-    branches-ignore:
-      - "release-plz-*"
+    branches:
+      - main
   workflow_call:
   workflow_dispatch:
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 env:
   # increment this manually to force cache eviction
   RUST_CACHE_PREFIX: "v0-rust"
