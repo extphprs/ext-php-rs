@@ -94,6 +94,21 @@ impl Sapi for MySapi {
 }
 ```
 
+## The request context
+
+PHP gives each callback the value that `SG(server_context)` points to. Before
+the request starts, set it to your `Self::Context`. After the request ends, set
+it back to null. Do not let other code use the context while a callback runs.
+
+The trampolines protect PHP and your context:
+
+- `read_post` gets a buffer filled with zeros. If it returns a number larger
+  than the buffer, PHP gets the length of the buffer.
+- A callback can run PHP code. If this code calls the SAPI again, the nested
+  call does not get the context. `ub_write` and `read_post` return `0`,
+  `read_cookies` returns no cookies, `send_headers` returns `Failed`, and the
+  other callbacks do nothing.
+
 ## Building and starting the SAPI
 
 ```rust,ignore

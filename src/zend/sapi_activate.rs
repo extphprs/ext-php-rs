@@ -127,7 +127,7 @@ fn previous() -> Option<Activate> {
     (!previous.is_null()).then(|| unsafe { mem::transmute::<*mut (), Activate>(previous) })
 }
 
-fn sapi_globals_borrowed_mut() -> bool {
+pub(crate) fn sapi_globals_borrowed_mut() -> bool {
     cfg_if::cfg_if! {
         if #[cfg(php_zts)] {
             lock::SAPI_GLOBALS_LOCK.with(|lock| lock.is_locked_exclusive())

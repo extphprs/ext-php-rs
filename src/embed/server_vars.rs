@@ -27,7 +27,9 @@ impl ServerVarRegistrar {
     /// # Safety
     ///
     /// `track_vars` must be a valid pointer to the zval array that PHP passes
-    /// to the `register_server_variables` callback.
+    /// to the `register_server_variables` callback. The registrar must not be
+    /// used after the callback returns, because PHP owns the array and may
+    /// free or reuse it.
     #[must_use]
     pub unsafe fn from_raw(track_vars: *mut Zval) -> Self {
         Self { track_vars }
@@ -38,6 +40,12 @@ impl ServerVarRegistrar {
         let Ok(c_name) = CString::new(name) else {
             return;
         };
+        // SAFETY: `self.track_vars` was provided by the caller of `from_raw`,
+        // who guarantees it points to the live `track_vars_array` zval for the
+        // duration of this callback. `c_name` is a valid NUL-terminated string.
+        // `value` is valid for reads of `value.len()` bytes.
+        // `php_register_variable_safe` copies both the name and value into the
+        // array and does not retain the pointers.
         unsafe {
             php_register_variable_safe(
                 c_name.as_ptr().cast_mut(),
