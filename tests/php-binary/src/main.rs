@@ -31,7 +31,17 @@ pub fn module(module: ModuleBuilder) -> ModuleBuilder {
 }
 
 extern "C" fn ub_write(str: *const c_char, len: usize) -> usize {
-    // SAFETY: PHP passes `len` readable bytes.
+    if str.is_null() || len == 0 {
+        return 0;
+    }
+    // SAFETY: `from_raw_parts` needs `str` non-null, valid for reads of `len`
+    // initialized bytes of one allocation, and not mutated while `buf` lives.
+    // `str` is non-null by the check above. The SAPI `ub_write` contract gives
+    // the rest: `str` points to `len` bytes of an output buffer that PHP does
+    // not touch during the call.
+    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L228-L233
+    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
+    // `u8` has alignment 1, and one allocation is at most `isize::MAX` bytes.
     let buf = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), len) };
     std::io::stdout().write_all(buf).map_or(0, |()| len)
 }
@@ -58,15 +68,30 @@ fn main() {
         });
     let ini = CString::new(ini).expect("a path has a NUL byte");
 
+    assert_eq!(ub_write(std::ptr::null(), 0), 0);
+
     let mut sapi = SapiBuilder::new("php-binary", "PHP binary test")
         .ub_write_function(ub_write)
         .php_ini_ignore(1)
         .build()
         .expect("failed to build the SAPI");
 
-    // SAFETY: the start-up sequence of `tests/sapi.rs`, once in the process.
-    // `ini` outlives PHP. PHP only reads `ini_entries`, which is `char *`
-    // before PHP 8.3 and `const char *` after.
+    // SAFETY:
+    // - `ext_php_rs_sapi_startup` is the first PHP call, and `main` runs once.
+    // - `sapi_startup` and `php_module_startup` copy `*sf` into the global
+    //   `sapi_module` and keep no pointer to `sapi`. `sapi_startup` clears
+    //   `ini_entries` first, so it is set between the two calls.
+    //   https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L66-L69
+    //   https://github.com/php/php-src/blob/bd642b07292/main/main.c#L2239
+    // - The strings of `sapi` stay allocated until `cleanup_sapi_allocations`,
+    //   which runs after `sapi_shutdown`.
+    // - PHP reads `ini_entries` only in `php_init_config`, during
+    //   `php_module_startup`, and never writes through it. `ini` lives until
+    //   the end of `main`.
+    //   https://github.com/php/php-src/blob/bd642b07292/main/php_ini.c#L722-L725
+    //   https://github.com/php/php-src/blob/php-8.2.0/Zend/zend_ini_scanner.l#L211-L216
+    // - `get_module()` is the module entry of `#[php_module]`.
+    // - `php_request_startup` runs once `php_module_startup` succeeded.
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(&raw mut sapi);
@@ -90,13 +115,15 @@ fn main() {
         .map(eval_string)
     });
 
-    // SAFETY: PHP started above, and the checks dropped their zvals.
+    // SAFETY: the request and the module started above. The closure returns
+    // `[String; 6]`, and `eval_string` drops its `Zval` before it returns, so
+    // no PHP value outlives the request. `sapi` comes from `SapiBuilder`, and
+    // `cleanup_sapi_allocations` runs once, after `sapi_shutdown`.
     unsafe {
         php_request_shutdown(std::ptr::null_mut());
         php_module_shutdown();
         sapi_shutdown();
         ext_php_rs_sapi_shutdown();
-        sapi.ini_entries = std::ptr::null_mut();
         cleanup_sapi_allocations(&raw mut sapi);
     }
 
