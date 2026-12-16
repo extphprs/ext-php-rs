@@ -1,8 +1,8 @@
-use crate::embed::ext_php_rs_php_ini_builder_deinit;
 use crate::ffi::{
     php_ini_builder, php_ini_builder_define, php_ini_builder_prepend, php_ini_builder_quoted,
     php_ini_builder_unquoted,
 };
+use crate::sapi::ext_php_rs_php_ini_builder_deinit;
 use crate::util::CStringScope;
 use std::ffi::{CStr, NulError};
 use std::fmt::Display;

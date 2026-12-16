@@ -8,7 +8,7 @@ use std::ffi::CString;
 /// # Examples
 ///
 /// ```rust,no_run
-/// use ext_php_rs::embed::ServerVarRegistrar;
+/// use ext_php_rs::sapi::ServerVarRegistrar;
 /// use ext_php_rs::types::Zval;
 ///
 /// unsafe extern "C" fn register_vars(vars: *mut Zval) {

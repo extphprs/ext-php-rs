@@ -15,7 +15,7 @@ compiled classes and functions in memory while resetting request-scoped state.
 ## API
 
 ```rust,ignore
-use ext_php_rs::embed::{
+use ext_php_rs::sapi::{
     worker_request_shutdown,
     worker_request_startup,
     worker_reset_superglobals,
@@ -66,7 +66,7 @@ When PHP is compiled with ZTS (Zend Thread Safety), each OS thread needs its
 own thread-local storage. Use `PhpThreadGuard` to manage this automatically:
 
 ```rust,ignore
-use ext_php_rs::embed::PhpThreadGuard;
+use ext_php_rs::sapi::PhpThreadGuard;
 
 std::thread::spawn(|| {
     let _guard = PhpThreadGuard::new();

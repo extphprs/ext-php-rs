@@ -4,73 +4,39 @@
 //! This crate was only test with PHP 8.2 please report any issue with other
 //! version You should only use this crate for test purpose, it's not production
 //! ready
+//!
+//! The custom SAPI items re-exported here are deprecated: use [`crate::sapi`]
+//! instead.
 
-mod context;
 mod ffi;
-mod sapi;
-mod sapi_trait;
-mod server_vars;
-mod thread;
-mod worker;
 
-use crate::boxed::ZBox;
-use crate::ffi::{
-    _zend_file_handle__bindgen_ty_1, ZEND_RESULT_CODE_SUCCESS, php_execute_script,
-    zend_destroy_file_handle, zend_file_handle, zend_stream_init_filename,
-};
-use crate::types::{ZendObject, Zval};
-use crate::zend::{CatchError, CatchFrame, ExecutorGlobals, panic_wrapper, try_catch};
+use crate::types::Zval;
+use crate::zend::{CatchFrame, panic_wrapper};
 use parking_lot::RwLock;
-use std::ffi::{CString, NulError, c_char, c_void};
-use std::panic::{AssertUnwindSafe, UnwindSafe, resume_unwind};
+use std::ffi::c_void;
+use std::panic::{UnwindSafe, resume_unwind};
 use std::path::Path;
 use std::ptr::null_mut;
 
-pub use context::{RequestInfo, ServerContext};
 pub use ffi::*;
-pub use sapi::{SapiModule, cleanup_sapi_allocations};
-pub use sapi_trait::{Sapi, SapiHeader, SapiHeaders, SendHeadersResult};
-pub use server_vars::ServerVarRegistrar;
-pub use thread::PhpThreadGuard;
-pub use worker::{
-    WorkerError, worker_request_shutdown, worker_request_startup, worker_reset_superglobals,
+
+/// Error of [`Embed::eval`] and [`Embed::run_script`].
+pub use crate::sapi::ScriptError as EmbedError;
+
+// Deprecated: use `crate::sapi` instead. Kept as aliases for compatibility.
+#[cfg(php82)]
+pub use crate::sapi::ext_php_rs_php_ini_builder_deinit;
+pub use crate::sapi::{
+    PhpThreadGuard, RequestInfo, Sapi, SapiHeader, SapiHeaders, SapiModule, SendHeadersResult,
+    ServerContext, ServerVarRegistrar, WorkerError, cleanup_sapi_allocations,
+    ext_php_rs_eval_string, ext_php_rs_sapi_per_thread_init, ext_php_rs_sapi_per_thread_shutdown,
+    ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup, ext_php_rs_worker_request_shutdown,
+    ext_php_rs_worker_request_startup, ext_php_rs_worker_reset_superglobals,
+    worker_request_shutdown, worker_request_startup, worker_reset_superglobals,
 };
 
 /// The embed module provides a way to run php code from rust
 pub struct Embed;
-
-/// Error type for the embed module
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum EmbedError {
-    /// The script threw an exception, carried here when the engine still had
-    /// it to give.
-    #[error("the script threw an exception")]
-    ExecuteError(Option<ZBox<ZendObject>>),
-    /// The script exited with a non-zero code
-    #[error("the script exited with a non-zero code")]
-    ExecuteScriptError,
-    /// The script is not a valid [`CString`]
-    #[error("the script is not a valid C string")]
-    InvalidEvalString(#[from] NulError),
-    /// Failed to open the script file at the given path
-    #[error("failed to open the script file")]
-    InvalidPath,
-    /// The engine did not run the script to completion
-    #[error(transparent)]
-    CatchError(#[from] CatchError),
-}
-
-impl EmbedError {
-    /// Check if the engine aborted the run instead of returning from it.
-    ///
-    /// Covers both an explicit bailout and a run whose result never came back,
-    /// since either leaves the interpreter in a state callers must recover from.
-    #[must_use]
-    pub fn is_bailout(&self) -> bool {
-        matches!(self, EmbedError::CatchError(_))
-    }
-}
 
 static RUN_FN_LOCK: RwLock<()> = RwLock::new(());
 
@@ -101,41 +67,7 @@ impl Embed {
     /// });
     /// ```
     pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), EmbedError> {
-        let path = match path.as_ref().to_str() {
-            Some(path) => match CString::new(path) {
-                Ok(path) => path,
-                Err(err) => return Err(EmbedError::InvalidEvalString(err)),
-            },
-            None => return Err(EmbedError::InvalidPath),
-        };
-
-        let mut file_handle = zend_file_handle {
-            #[allow(clippy::used_underscore_items)]
-            handle: _zend_file_handle__bindgen_ty_1 { fp: null_mut() },
-            filename: null_mut(),
-            opened_path: null_mut(),
-            type_: 0,
-            primary_script: false,
-            in_list: false,
-            buf: null_mut(),
-            len: 0,
-        };
-
-        unsafe {
-            zend_stream_init_filename(&raw mut file_handle, path.as_ptr());
-        }
-
-        let exec_result = try_catch(AssertUnwindSafe(|| unsafe {
-            php_execute_script(&raw mut file_handle)
-        }));
-
-        unsafe { zend_destroy_file_handle(&raw mut file_handle) }
-
-        match exec_result {
-            Err(err) => Err(EmbedError::CatchError(err)),
-            Ok(true) => Ok(()),
-            Ok(false) => Err(EmbedError::ExecuteScriptError),
-        }
+        crate::sapi::run_script(path)
     }
 
     /// Start and run embed sapi engine
@@ -223,26 +155,7 @@ impl Embed {
     /// });
     /// ```
     pub fn eval(code: &str) -> Result<Zval, EmbedError> {
-        let cstr = match CString::new(code) {
-            Ok(cstr) => cstr,
-            Err(err) => return Err(EmbedError::InvalidEvalString(err)),
-        };
-
-        let mut result = Zval::new();
-
-        let exec_result = try_catch(AssertUnwindSafe(|| unsafe {
-            ext_php_rs_eval_string(
-                cstr.as_ptr().cast::<c_char>(),
-                &raw mut result,
-                c"run".as_ptr().cast(),
-            )
-        }));
-
-        match exec_result {
-            Err(err) => Err(EmbedError::CatchError(err)),
-            Ok(ZEND_RESULT_CODE_SUCCESS) => Ok(result),
-            Ok(_) => Err(EmbedError::ExecuteError(ExecutorGlobals::take_exception())),
-        }
+        crate::sapi::eval(code)
     }
 }
 

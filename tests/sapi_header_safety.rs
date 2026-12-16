@@ -44,7 +44,7 @@ ext-php-rs = {{ path = {dependency_path}, features = ["embed"] }}
     fs::write(fixture_dir.join("Cargo.toml"), fixture_manifest)
         .expect("failed to write fixture manifest");
 
-    let fixture_source = r"use ext_php_rs::embed::{SapiHeader, SapiHeaders};
+    let fixture_source = r"use ext_php_rs::sapi::{SapiHeader, SapiHeaders};
 use ext_php_rs::ffi::{sapi_header_struct, sapi_headers_struct};
 
 fn main() {

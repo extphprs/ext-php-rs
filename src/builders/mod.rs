@@ -5,18 +5,18 @@ mod class;
 #[cfg(feature = "enum")]
 mod enum_builder;
 mod function;
-#[cfg(all(php82, feature = "embed"))]
+#[cfg(all(php82, feature = "sapi"))]
 mod ini;
 mod module;
-#[cfg(feature = "embed")]
+#[cfg(feature = "sapi")]
 mod sapi;
 
 pub use class::{ClassBuilder, ClassProperty};
 #[cfg(feature = "enum")]
 pub use enum_builder::EnumBuilder;
 pub use function::{FunctionBuilder, FunctionHandler};
-#[cfg(all(php82, feature = "embed"))]
+#[cfg(all(php82, feature = "sapi"))]
 pub use ini::IniBuilder;
 pub use module::{ModuleBuilder, ModuleStartup};
-#[cfg(feature = "embed")]
+#[cfg(feature = "sapi")]
 pub use sapi::SapiBuilder;

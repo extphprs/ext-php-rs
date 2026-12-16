@@ -10,14 +10,14 @@ use std::fmt::Write as _;
 use std::io::Write;
 
 use ext_php_rs::builders::SapiBuilder;
-use ext_php_rs::embed::{
-    Embed, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup,
-};
 use ext_php_rs::ffi::{
     ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
     php_request_startup, sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
+use ext_php_rs::sapi::{
+    self, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup,
+};
 use ext_php_rs::zend::try_catch_first;
 
 #[php_function]
@@ -47,7 +47,7 @@ extern "C" fn ub_write(str: *const c_char, len: usize) -> usize {
 }
 
 fn eval_string(code: &str) -> String {
-    Embed::eval(code)
+    sapi::eval(code)
         .unwrap_or_else(|e| panic!("`{code}` failed: {e}"))
         .string()
         .unwrap_or_else(|| panic!("`{code}` did not return a string"))

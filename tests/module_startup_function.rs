@@ -8,14 +8,15 @@ extern crate ext_php_rs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use ext_php_rs::builders::SapiBuilder;
-use ext_php_rs::embed::{
-    Embed, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup,
-};
+use ext_php_rs::embed::Embed;
 use ext_php_rs::ffi::{
     ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
     php_request_startup, sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
+use ext_php_rs::sapi::{
+    cleanup_sapi_allocations, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup,
+};
 use ext_php_rs::zend::try_catch_first;
 
 static BUILDER_STARTUPS: AtomicU32 = AtomicU32::new(0);

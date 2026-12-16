@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
-ext-php-rs = { path = "../..", features = ["embed"] }
+ext-php-rs = { path = "../..", features = ["sapi"] }
 
 [build-dependencies]
 ext-php-rs-build = { path = "../../crates/php-build" }

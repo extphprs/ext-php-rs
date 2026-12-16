@@ -77,6 +77,9 @@ directories must also be found when the program runs, through
 RUSTFLAGS="-C link-arg=-Wl,-rpath,${PREFIX}/lib" cargo build --features embed
 ```
 
+On Linux and macOS, the `sapi` feature links nothing: see
+[Custom SAPI](../advanced/custom_sapi.md).
+
 ## Next steps
 
 Now that we have our development environment in place,

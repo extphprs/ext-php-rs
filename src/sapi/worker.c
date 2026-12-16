@@ -1,4 +1,4 @@
-#include "embed.h"
+#include "sapi.h"
 #include "php_output.h"
 #include "SAPI.h"
 #include "php_main.h"
