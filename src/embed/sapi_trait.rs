@@ -5,7 +5,8 @@ use crate::embed::server_vars::ServerVarRegistrar;
 use crate::error::Result;
 use crate::ffi::{ext_php_rs_sapi_globals, sapi_header_struct, sapi_headers_struct};
 use crate::types::Zval;
-use std::ffi::{c_char, c_int, c_void};
+use std::cell::{Cell, RefCell};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::ptr::NonNull;
 
 /// Safe wrapper around `sapi_headers_struct` providing access to the HTTP
@@ -151,6 +152,15 @@ impl SendHeadersResult {
 /// Generates `extern "C"` trampoline functions that retrieve `Self::Context`
 /// from `SG(server_context)` and dispatch to safe trait methods.
 ///
+/// # Obligations
+///
+/// The embedder starts the module with `sapi_startup`. While the module is
+/// the process SAPI, `SG(server_context)` must be null or point to a live
+/// `Self::Context` that no other code reads or writes during a callback.
+///
+/// A callback that runs PHP code which calls the SAPI again (reentrancy)
+/// gets fallback values instead of the context.
+///
 /// # Examples
 ///
 /// ```rust,no_run
@@ -238,30 +248,74 @@ pub trait Sapi: Send + Sync + 'static {
     }
 }
 
-fn get_server_context<S: Sapi>() -> Option<&'static mut S::Context> {
-    let globals = unsafe { &*ext_php_rs_sapi_globals() };
-    let ctx_ptr = globals.server_context;
-    if ctx_ptr.is_null() {
-        return None;
+thread_local! {
+    static SERVER_CONTEXT_BORROWED: Cell<bool> = const { Cell::new(false) };
+    static READ_COOKIES_STRING: RefCell<Option<CString>> = const { RefCell::new(None) };
+}
+
+struct ContextBorrowGuard;
+
+impl Drop for ContextBorrowGuard {
+    fn drop(&mut self) {
+        SERVER_CONTEXT_BORROWED.set(false);
     }
-    Some(unsafe { &mut *ctx_ptr.cast::<S::Context>() })
+}
+
+/// Borrows `SG(server_context)` as `&mut S::Context` for the duration of `f`.
+///
+/// Returns `fallback` without calling `f` when:
+/// - the context is already borrowed on this thread (reentrancy),
+/// - a Rust `&mut` guard to the SAPI globals is alive,
+/// - `SG(server_context)` is null.
+fn with_server_context<S: Sapi, R>(fallback: R, f: impl FnOnce(&mut S::Context) -> R) -> R {
+    if SERVER_CONTEXT_BORROWED.get() || crate::zend::sapi_activate::sapi_globals_borrowed_mut() {
+        return fallback;
+    }
+
+    // SAFETY: PHP calls the trampolines during a request on this thread, so
+    // the SAPI globals that `ext_php_rs_sapi_globals()` points to are live. No
+    // Rust `&mut` to them exists (checked above). The place read copies one
+    // pointer field and creates no reference to the struct.
+    let ctx_ptr = unsafe { (*ext_php_rs_sapi_globals()).server_context };
+    if ctx_ptr.is_null() {
+        return fallback;
+    }
+
+    SERVER_CONTEXT_BORROWED.set(true);
+    let _guard = ContextBorrowGuard;
+
+    // SAFETY: the caller of `Sapi::build_module` guarantees that
+    // `SG(server_context)` is null or points to a live `S::Context` that no
+    // other code reads or writes during a callback (see `Sapi` trait docs).
+    // The borrow flag prevents a second `&mut` from being created on
+    // reentrant calls, so this is the only live mutable reference.
+    let ctx = unsafe { &mut *ctx_ptr.cast::<S::Context>() };
+    f(ctx)
 }
 
 extern "C" fn trampoline_ub_write<S: Sapi>(str: *const c_char, str_length: usize) -> usize {
     if str.is_null() || str_length == 0 {
         return 0;
     }
-    let Some(ctx) = get_server_context::<S>() else {
-        return 0;
-    };
+    // SAFETY: `from_raw_parts` needs a non-null pointer, aligned for `u8`,
+    // valid for reads of `str_length` initialized bytes in one object, which
+    // nothing writes while the slice lives. `str` is non-null (checked above)
+    // and `u8` has alignment 1. PHP passes `str_length` bytes of the string or
+    // buffer that it writes out, and does not change them during the call:
+    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L228-L233
+    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
+    // One object is at most `isize::MAX` bytes.
     let buf = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
-    S::ub_write(ctx, buf)
+    with_server_context::<S, usize>(0, |ctx| S::ub_write(ctx, buf))
 }
 
 extern "C" fn trampoline_log_message<S: Sapi>(message: *const c_char, syslog_type: c_int) {
     if message.is_null() {
         return;
     }
+    // SAFETY: PHP passes a NUL-terminated C string from `php_log_err_with_severity`.
+    // The pointer is non-null (checked above) and valid for reads up to
+    // and including the NUL terminator.
     let msg = unsafe { std::ffi::CStr::from_ptr(message) };
     let msg_str = msg.to_string_lossy();
     S::log_message(&msg_str, syslog_type);
@@ -269,21 +323,22 @@ extern "C" fn trampoline_log_message<S: Sapi>(message: *const c_char, syslog_typ
 
 extern "C" fn trampoline_flush<S: Sapi>(server_context: *mut c_void) {
     let _ = server_context;
-    if let Some(ctx) = get_server_context::<S>() {
-        S::flush(ctx);
-    }
+    with_server_context::<S, ()>((), |ctx| S::flush(ctx));
 }
 
 extern "C" fn trampoline_send_headers<S: Sapi>(sapi_headers: *mut sapi_headers_struct) -> c_int {
     let Some(sapi_headers) = NonNull::new(sapi_headers) else {
         return SendHeadersResult::Failed.into_c_int();
     };
-    let Some(ctx) = get_server_context::<S>() else {
-        return SendHeadersResult::Failed.into_c_int();
-    };
-    // SAFETY: PHP provides a readable SAPI headers struct for this callback.
+    // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
+    // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
+    // The pointer is non-null (checked above), aligned, and valid for the
+    // duration of this callback. The snapshot copies the integer field, so
+    // no reference outlives the callback.
     let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
-    S::send_headers(ctx, &headers).into_c_int()
+    with_server_context::<S, c_int>(SendHeadersResult::Failed.into_c_int(), |ctx| {
+        S::send_headers(ctx, &headers).into_c_int()
+    })
 }
 
 extern "C" fn trampoline_send_header<S: Sapi>(
@@ -293,53 +348,72 @@ extern "C" fn trampoline_send_header<S: Sapi>(
     let Some(header) = NonNull::new(header) else {
         return;
     };
-    if let Some(ctx) = get_server_context::<S>() {
-        // SAFETY: PHP provides a readable header struct and nested header
-        // buffer for the declared length during this callback.
-        let header = unsafe { SapiHeader::snapshot(header) };
-        S::send_header(ctx, &header);
-    }
+    // SAFETY: PHP passes a readable `sapi_header_struct` from `sapi_send_headers`
+    // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
+    // The pointer is non-null (checked above), aligned, and valid for the
+    // duration of this callback. If its nested header pointer is non-null,
+    // it is readable for `header_len` bytes. The snapshot copies the bytes,
+    // so no reference outlives the callback.
+    let header = unsafe { SapiHeader::snapshot(header) };
+    with_server_context::<S, ()>((), |ctx| S::send_header(ctx, &header));
 }
 
 extern "C" fn trampoline_read_post<S: Sapi>(buffer: *mut c_char, length: usize) -> usize {
     if buffer.is_null() || length == 0 {
         return 0;
     }
-    let Some(ctx) = get_server_context::<S>() else {
-        return 0;
-    };
+    // SAFETY: `write_bytes` needs `buffer` valid for writes of `length` bytes
+    // and aligned for `u8`. PHP passes `length` writable bytes of one object,
+    // which may be uninitialized (a stack array, the rest of the multipart
+    // buffer, a stream read buffer):
+    // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L247-L249
+    // https://github.com/php/php-src/blob/bd642b07292/main/rfc1867.c#L236-L238
+    // https://github.com/php/php-src/blob/bd642b07292/ext/standard/php_fopen_wrapper.c#L81
+    // `u8` has alignment 1.
+    unsafe { buffer.cast::<u8>().write_bytes(0, length) };
+    // SAFETY: `from_raw_parts_mut` also needs the bytes initialized, at most
+    // `isize::MAX` of them, and no other access while the slice lives. The
+    // write above initialized all `length` bytes, one object is at most
+    // `isize::MAX` bytes, and PHP does not touch the buffer during the call.
     let buf = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
-    S::read_post(ctx, buf)
+    with_server_context::<S, usize>(0, |ctx| S::read_post(ctx, buf).min(length))
 }
 
 extern "C" fn trampoline_read_cookies<S: Sapi>() -> *mut c_char {
-    let Some(ctx) = get_server_context::<S>() else {
-        return std::ptr::null_mut();
-    };
-    match S::read_cookies(ctx) {
-        Some(cookies) => match std::ffi::CString::new(cookies) {
-            Ok(c) => c.into_raw(),
+    with_server_context::<S, *mut c_char>(std::ptr::null_mut(), |ctx| match S::read_cookies(ctx) {
+        Some(cookies) => match CString::new(cookies) {
+            Ok(c) => {
+                let ptr = c.as_ptr().cast_mut();
+                READ_COOKIES_STRING.with(|cell| cell.borrow_mut().replace(c));
+                ptr
+            }
             Err(_) => std::ptr::null_mut(),
         },
         None => std::ptr::null_mut(),
-    }
+    })
 }
 
 extern "C" fn trampoline_register_server_variables<S: Sapi>(vars: *mut Zval) {
     if vars.is_null() {
         return;
     }
-    let Some(ctx) = get_server_context::<S>() else {
-        return;
-    };
+    // SAFETY: PHP passes the `track_vars_array` zval from
+    // `php_register_server_variables`
+    // (https://github.com/php/php-src/blob/bd642b07292/main/php_variables.c#L745-L751).
+    // The pointer is non-null (checked above), aligned, and valid for the
+    // duration of this callback. The registrar must not be used after the
+    // callback returns.
     let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
-    S::register_server_variables(ctx, &mut registrar);
+    with_server_context::<S, ()>((), |ctx| {
+        S::register_server_variables(ctx, &mut registrar);
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::embed::RequestInfo;
+    use crate::embed::{Embed, RequestInfo};
+    use std::panic::AssertUnwindSafe;
 
     struct PanicContext;
 
@@ -562,6 +636,130 @@ mod tests {
             SendHeadersResult::Failed.into_c_int()
         );
         trampoline_send_header::<PanicSapi>(std::ptr::null_mut(), std::ptr::null_mut());
+    }
+
+    #[derive(Default)]
+    struct RecordingContext {
+        saw_zeroed_buffer: bool,
+        writes: usize,
+        nested_write: Option<usize>,
+    }
+
+    impl ServerContext for RecordingContext {
+        fn init_request_info(&self, _info: &mut RequestInfo) {}
+
+        fn read_post(&mut self, buf: &mut [u8]) -> usize {
+            self.saw_zeroed_buffer = buf.iter().all(|&byte| byte == 0);
+            buf.len() + 1
+        }
+
+        fn read_cookies(&self) -> Option<&str> {
+            Some("session=abc")
+        }
+
+        fn finish_request(&mut self) -> bool {
+            true
+        }
+
+        fn is_request_finished(&self) -> bool {
+            false
+        }
+    }
+
+    struct RecordingSapi;
+
+    impl Sapi for RecordingSapi {
+        type Context = RecordingContext;
+
+        fn name() -> &'static str {
+            "recording-sapi"
+        }
+
+        fn pretty_name() -> &'static str {
+            "Recording SAPI"
+        }
+
+        fn ub_write(ctx: &mut Self::Context, buf: &[u8]) -> usize {
+            ctx.writes += 1;
+            if ctx.writes == 1 {
+                ctx.nested_write =
+                    Some(trampoline_ub_write::<Self>(buf.as_ptr().cast(), buf.len()));
+            }
+            buf.len()
+        }
+
+        fn log_message(_message: &str, _syslog_type: i32) {}
+    }
+
+    fn run_with_context<R: Default>(ctx: &mut RecordingContext, f: impl FnOnce() -> R) -> R {
+        let ctx_ptr = std::ptr::from_mut(ctx).cast::<c_void>();
+        Embed::run(AssertUnwindSafe(|| {
+            // SAFETY: the SAPI globals of this thread are live inside
+            // `Embed::run`, and no Rust reference to them is alive.
+            let previous = unsafe {
+                std::mem::replace(&mut (*ext_php_rs_sapi_globals()).server_context, ctx_ptr)
+            };
+            let result = f();
+            // SAFETY: as above.
+            unsafe { (*ext_php_rs_sapi_globals()).server_context = previous };
+            result
+        }))
+    }
+
+    #[test]
+    fn read_post_hands_a_zeroed_buffer_to_the_context() {
+        let mut ctx = RecordingContext::default();
+        let mut buffer = [0xAA_u8; 16];
+
+        run_with_context(&mut ctx, || {
+            trampoline_read_post::<RecordingSapi>(buffer.as_mut_ptr().cast(), buffer.len())
+        });
+
+        assert!(ctx.saw_zeroed_buffer);
+    }
+
+    #[test]
+    fn read_post_never_reports_more_bytes_than_the_buffer_holds() {
+        let mut ctx = RecordingContext::default();
+        let mut buffer = [0_u8; 16];
+
+        let read = run_with_context(&mut ctx, || {
+            trampoline_read_post::<RecordingSapi>(buffer.as_mut_ptr().cast(), buffer.len())
+        });
+
+        assert_eq!(read, 16);
+    }
+
+    #[test]
+    fn nested_ub_write_does_not_reach_the_borrowed_context() {
+        let mut ctx = RecordingContext::default();
+
+        let written = run_with_context(&mut ctx, || {
+            trampoline_ub_write::<RecordingSapi>(c"out".as_ptr(), 3)
+        });
+
+        assert_eq!(written, 3);
+        assert_eq!(ctx.writes, 1);
+        assert_eq!(ctx.nested_write, Some(0));
+    }
+
+    #[test]
+    fn read_cookies_returns_the_context_cookies() {
+        let mut ctx = RecordingContext::default();
+
+        let (first, second) = run_with_context(&mut ctx, || {
+            let first = trampoline_read_cookies::<RecordingSapi>();
+            // SAFETY: the string stays alive until the next call on this
+            // thread.
+            let first = unsafe { std::ffi::CStr::from_ptr(first) }.to_owned();
+            let second = trampoline_read_cookies::<RecordingSapi>();
+            // SAFETY: as above.
+            let second = unsafe { std::ffi::CStr::from_ptr(second) }.to_owned();
+            (Some(first), Some(second))
+        });
+
+        assert_eq!(first.as_deref(), Some(c"session=abc"));
+        assert_eq!(second.as_deref(), Some(c"session=abc"));
     }
 
     #[test]

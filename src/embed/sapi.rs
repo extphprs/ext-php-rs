@@ -9,6 +9,11 @@ use crate::ffi::sapi_module_struct;
 /// A Zend module entry, also known as an extension.
 pub type SapiModule = sapi_module_struct;
 
+// SAFETY: the struct holds only integers, function pointers and raw pointers,
+// and has no interior mutability. Through `&SapiModule` safe code can only
+// read these values, and no safe method reads through the raw pointers, so
+// sharing or sending it cannot cause a data race in Rust code. Code that
+// reads through the pointers is `unsafe` and carries its own contract.
 unsafe impl Send for SapiModule {}
 unsafe impl Sync for SapiModule {}
 
@@ -28,6 +33,10 @@ unsafe impl Sync for SapiModule {}
 ///   Calling this on a module built by hand or by C is UB.
 /// * Must be called **at most once**, and only after `sapi_shutdown`: PHP's
 ///   global `sapi_module` copy shares these pointers until then.
+/// * Each of the four string fields (`name`, `pretty_name`,
+///   `executable_location`, `php_ini_path_override`) must be null or still
+///   hold the pointer that `SapiBuilder` stored. The fields are public, so
+///   the caller must not have overwritten them with foreign pointers.
 pub unsafe fn cleanup_sapi_allocations(module: *mut SapiModule) {
     let module = unsafe { &mut *module };
 
