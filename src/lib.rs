@@ -34,6 +34,8 @@ pub mod embed;
 pub mod enum_;
 pub mod gc;
 pub mod php_eval;
+#[cfg(feature = "sapi")]
+pub mod sapi;
 #[cfg(feature = "observer")]
 #[cfg_attr(docs, doc(cfg(feature = "observer")))]
 pub mod observer {

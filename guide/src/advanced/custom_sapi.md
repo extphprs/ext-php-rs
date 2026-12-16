@@ -5,6 +5,19 @@ using the `Sapi` trait. This lets you embed the PHP engine inside your own
 server, such as an HTTP framework, a message queue consumer, or any other
 application that needs to drive PHP request processing.
 
+Enable the `sapi` feature:
+
+```toml
+[dependencies]
+ext-php-rs = { version = "0.17", features = ["sapi"] }
+```
+
+On Linux and macOS, the `sapi` feature does not link `libphp`, and PHP needs
+no embed SAPI. Your program links PHP itself, for example with a
+[PHP binary](./php_binary.md).
+To link the `libphp` of an installed PHP, enable the `embed` feature instead.
+It includes `sapi` and adds `Embed`.
+
 ## Overview
 
 A SAPI implementation consists of three parts:
@@ -18,7 +31,7 @@ A SAPI implementation consists of three parts:
 Implement the `ServerContext` trait for your per-request type:
 
 ```rust,ignore
-use ext_php_rs::embed::{ServerContext, RequestInfo};
+use ext_php_rs::sapi::{ServerContext, RequestInfo};
 
 struct MyContext {
     method: String,
@@ -64,7 +77,7 @@ impl ServerContext for MyContext {
 ## Implementing the `Sapi` trait
 
 ```rust,ignore
-use ext_php_rs::embed::{Sapi, ServerContext, RequestInfo, ServerVarRegistrar};
+use ext_php_rs::sapi::{Sapi, ServerContext, RequestInfo, ServerVarRegistrar};
 
 # struct MyContext { method: String, uri: String, body: Vec<u8>, body_offset: usize, finished: bool }
 # impl ServerContext for MyContext {
@@ -112,7 +125,7 @@ The trampolines protect PHP and your context:
 ## Building and starting the SAPI
 
 ```rust,ignore
-use ext_php_rs::embed::Sapi;
+use ext_php_rs::sapi::Sapi;
 # struct MySapi;
 # impl Sapi for MySapi {
 #     type Context = ();
@@ -121,8 +134,8 @@ use ext_php_rs::embed::Sapi;
 #     fn ub_write(_ctx: &mut (), _buf: &[u8]) -> usize { 0 }
 #     fn log_message(_: &str, _: i32) {}
 # }
-# impl ext_php_rs::embed::ServerContext for () {
-#     fn init_request_info(&self, _: &mut ext_php_rs::embed::RequestInfo) {}
+# impl ext_php_rs::sapi::ServerContext for () {
+#     fn init_request_info(&self, _: &mut ext_php_rs::sapi::RequestInfo) {}
 #     fn read_post(&mut self, _: &mut [u8]) -> usize { 0 }
 #     fn read_cookies(&self) -> Option<&str> { None }
 #     fn finish_request(&mut self) -> bool { true }
@@ -139,7 +152,7 @@ value (`sapi_module = *sf`), so a local variable is enough: keep it alive until
 
 The builder places the SAPI's `name`, `pretty_name`, `executable_location` and
 `php_ini_path_override` strings on the heap. PHP never frees them, so after
-`sapi_shutdown()` reclaim them with `ext_php_rs::embed::cleanup_sapi_allocations`
+`sapi_shutdown()` reclaim them with `ext_php_rs::sapi::cleanup_sapi_allocations`
 (call it at most once, and only on a module built by
 `SapiBuilder`/`Sapi::build_module`). `ini_entries` is not touched: see the
 [INI builder](../ini-builder.md) chapter for who owns it.
@@ -172,12 +185,12 @@ Override `register_server_variables` in the `Sapi` trait to populate
 `$_SERVER`:
 
 ```rust,ignore
-use ext_php_rs::embed::{Sapi, ServerVarRegistrar};
+use ext_php_rs::sapi::{Sapi, ServerVarRegistrar};
 
 # struct MySapi;
 # struct Ctx;
-# impl ext_php_rs::embed::ServerContext for Ctx {
-#     fn init_request_info(&self, _: &mut ext_php_rs::embed::RequestInfo) {}
+# impl ext_php_rs::sapi::ServerContext for Ctx {
+#     fn init_request_info(&self, _: &mut ext_php_rs::sapi::RequestInfo) {}
 #     fn read_post(&mut self, _: &mut [u8]) -> usize { 0 }
 #     fn read_cookies(&self) -> Option<&str> { None }
 #     fn finish_request(&mut self) -> bool { true }

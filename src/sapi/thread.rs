@@ -14,7 +14,7 @@ use super::ffi::{ext_php_rs_sapi_per_thread_init, ext_php_rs_sapi_per_thread_shu
 /// # Examples
 ///
 /// ```rust,no_run
-/// use ext_php_rs::embed::PhpThreadGuard;
+/// use ext_php_rs::sapi::PhpThreadGuard;
 ///
 /// std::thread::spawn(|| {
 ///     let _guard = PhpThreadGuard::new();

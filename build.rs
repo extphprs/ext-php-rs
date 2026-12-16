@@ -81,8 +81,24 @@ fn build_wrapper(defines: &[(&str, &str)], includes: &[PathBuf]) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "sapi")]
+/// Builds the C helpers of the custom SAPI API.
+fn build_sapi(defines: &[(&str, &str)], includes: &[PathBuf]) -> Result<()> {
+    let mut build = cc::Build::new();
+    for (var, val) in defines {
+        build.define(var, *val);
+    }
+    build
+        .file("src/sapi/sapi.c")
+        .file("src/sapi/worker.c")
+        .includes(includes)
+        .try_compile("sapi")
+        .context("Failed to compile ext-php-rs C SAPI interface")?;
+    Ok(())
+}
+
 #[cfg(feature = "embed")]
-/// Builds the embed library.
+/// Builds the embed library, which needs PHP's embed SAPI headers.
 fn build_embed(defines: &[(&str, &str)], includes: &[PathBuf]) -> Result<()> {
     let mut build = cc::Build::new();
     for (var, val) in defines {
@@ -90,7 +106,6 @@ fn build_embed(defines: &[(&str, &str)], includes: &[PathBuf]) -> Result<()> {
     }
     build
         .file("src/embed/embed.c")
-        .file("src/embed/worker.c")
         .includes(includes)
         .try_compile("embed")
         .context("Failed to compile ext-php-rs C embed interface")?;
@@ -129,9 +144,9 @@ fn generate_bindings(defines: &[(&str, &str)], includes: &[PathBuf]) -> Result<S
     use_clang_of_libclang();
     let mut bindgen = bindgen::Builder::default();
 
-    #[cfg(feature = "embed")]
+    #[cfg(feature = "sapi")]
     {
-        bindgen = bindgen.header("src/embed/embed.h");
+        bindgen = bindgen.header("src/sapi/sapi.h");
     }
 
     bindgen = bindgen
@@ -250,7 +265,9 @@ fn main() -> Result<()> {
         manifest.join("src").join("wrapper.c"),
         manifest.join("src").join("embed").join("embed.h"),
         manifest.join("src").join("embed").join("embed.c"),
-        manifest.join("src").join("embed").join("worker.c"),
+        manifest.join("src").join("sapi").join("sapi.h"),
+        manifest.join("src").join("sapi").join("sapi.c"),
+        manifest.join("src").join("sapi").join("worker.c"),
         manifest.join("allowed_bindings.rs"),
         manifest.join("windows_build.rs"),
         manifest.join("unix_build.rs"),
@@ -303,6 +320,8 @@ fn main() -> Result<()> {
     check_php_version(build.api_version)?;
     build_wrapper(&defines, &includes)?;
 
+    #[cfg(feature = "sapi")]
+    build_sapi(&defines, &includes)?;
     #[cfg(feature = "embed")]
     build_embed(&defines, &includes)?;
 

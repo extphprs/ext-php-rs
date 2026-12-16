@@ -1,7 +1,7 @@
 //! Ship PHP inside a Rust binary.
 //!
 //! Call [`PhpBinaryBuild`] from the `build.rs` of a binary crate that uses
-//! ext-php-rs with the `embed` feature. It downloads php-src, compiles it as a
+//! ext-php-rs with the `sapi` feature. It downloads php-src, compiles it as a
 //! static library (`--enable-embed=static`) with the PHP extensions you
 //! choose, and tells cargo to link it. The binary exports the PHP API, so it can
 //! also load shared PHP extensions with `extension=`.

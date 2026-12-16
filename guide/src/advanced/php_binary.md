@@ -18,7 +18,7 @@ To link your extension into the `php` binary of php-src instead, see
 
 ```toml
 [dependencies]
-ext-php-rs = { version = "0.17", features = ["embed"] }
+ext-php-rs = { version = "0.17", features = ["sapi"] }
 
 [build-dependencies]
 ext-php-rs-build = "0.2"
@@ -59,7 +59,7 @@ to `php_module_startup`, so PHP registers it like a bundled extension:
 
 ```rust,ignore
 use ext_php_rs::builders::SapiBuilder;
-use ext_php_rs::embed::{Embed, ext_php_rs_sapi_startup};
+use ext_php_rs::sapi::{self, ext_php_rs_sapi_startup};
 use ext_php_rs::ffi::{
     ZEND_RESULT_CODE_SUCCESS, php_module_startup, php_request_startup, sapi_startup,
 };
@@ -97,9 +97,9 @@ fn main() {
 
     // `try_catch_first` catches a PHP fatal error.
     let _ = try_catch_first(|| {
-        Embed::eval("rust_hello('PHP')");       // "Hello PHP, from Rust!"
-        Embed::eval("mb_strtoupper('héllo')");  // "HÉLLO"
-        Embed::eval("extension_loaded('xml')"); // false
+        sapi::eval("rust_hello('PHP')");       // "Hello PHP, from Rust!"
+        sapi::eval("mb_strtoupper('héllo')");  // "HÉLLO"
+        sapi::eval("extension_loaded('xml')"); // false
     });
 
     // Then shut PHP down, as in Custom SAPI.
@@ -137,7 +137,7 @@ sapi_startup(&raw mut sapi);
 sapi.ini_entries = ini.as_ptr().cast_mut();
 php_module_startup(&raw mut sapi, get_module());
 
-Embed::eval("cal_days_in_month(CAL_GREGORIAN, 2, 2024)"); // int(29)
+sapi::eval("cal_days_in_month(CAL_GREGORIAN, 2, 2024)"); // int(29)
 ```
 
 ## Limits
@@ -151,7 +151,6 @@ Embed::eval("cal_days_in_month(CAL_GREGORIAN, 2, 2024)"); // int(29)
   `openssl`, …). The binary then needs these libraries at run time.
 - A shared extension must come from the same PHP version and configuration.
   Build it with the `phpize` of the embedded PHP, not of the system PHP.
-- The `embed` feature needs PHP 8.2 or later, built with the embed SAPI
-  (`sapi/embed/php_embed.h`). The PHP packages of macOS do not have it: build
-  PHP with `--enable-embed=static` and set `PHP_CONFIG` to its `php-config`.
+- `PhpBinaryBuild` needs PHP 8.2 or later. The `sapi` feature only reads the
+  headers of that `php-config`. That PHP needs no embed SAPI and no `libphp`.
 - Windows and cross-compilation are not supported.

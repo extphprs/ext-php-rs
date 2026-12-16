@@ -54,7 +54,8 @@ zip = "9.0"
 [features]
 default = ["enum", "runtime"]
 closure = []
-embed = []
+embed = ["sapi"]
+sapi = []
 anyhow = ["dep:anyhow"]
 smartstring = ["dep:smartstring"]
 indexmap = ["dep:indexmap"]
@@ -80,9 +81,9 @@ members = [
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docs"]
-# `embed` is left out on purpose: docs.rs has no PHP, so `build.rs` falls back to
-# the checked-in `docsrs_bindings.rs`, which carries none of the symbols the embed
-# module imports.
+# `embed` and `sapi` are left out on purpose: docs.rs has no PHP, so `build.rs`
+# falls back to the checked-in `docsrs_bindings.rs`, which carries none of the
+# symbols the embed and sapi modules import.
 features = ["enum", "closure", "anyhow", "observer", "smartstring", "indexmap"]
 
 [lints.rust]
@@ -141,6 +142,11 @@ required-features = ["embed", "observer"]
 [[test]]
 name = "sapi_activate"
 path = "tests/sapi_activate.rs"
+required-features = ["embed"]
+
+[[test]]
+name = "embed_compat"
+path = "tests/embed_compat.rs"
 required-features = ["embed"]
 
 [[test]]

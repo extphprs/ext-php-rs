@@ -3,7 +3,7 @@ use crate::ffi::{
     sapi_header_struct, sapi_headers_struct, uid_t, zend_error,
 };
 use crate::types::Zval;
-use crate::{embed::SapiModule, error::Result};
+use crate::{error::Result, sapi::SapiModule};
 
 use std::{
     ffi::{CString, c_char, c_int, c_void},
@@ -479,7 +479,7 @@ extern "C" fn dummy_send_header(_header: *mut sapi_header_struct, _server_contex
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::embed::cleanup_sapi_allocations;
+    use crate::sapi::cleanup_sapi_allocations;
     use std::ffi::CStr;
     use std::ops::Deref;
 

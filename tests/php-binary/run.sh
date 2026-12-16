@@ -7,14 +7,25 @@
 # use itself. LD_BIND_NOW makes a missing one fail at load time.
 # It also checks that the build script reruns when `php-config` changes, as
 # when PHP is rebuilt in place.
+# The `php-config` that ext-php-rs builds against shows headers without the
+# embed SAPI, as for a PHP built without `--enable-embed`: the `sapi` feature
+# must not need them.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+real_php_config=${PHP_CONFIG:-$(command -v php-config)}
+real_includes=$("$real_php_config" --include-dir)
+cp -R "$real_includes" "$work/include"
+rm -rf "$work/include/sapi/embed"
 mkdir "$work/bin"
-printf '#!/bin/sh\nexec "%s" "$@"\n' "${PHP_CONFIG:-$(command -v php-config)}" >"$work/bin/php-config"
+cat >"$work/bin/php-config" <<EOF
+#!/bin/sh
+out=\$("$real_php_config" "\$@") || exit
+printf '%s\n' "\$out" | sed 's|$real_includes|$work/include|g'
+EOF
 chmod +x "$work/bin/php-config"
 export PHP_CONFIG="$work/bin/php-config"
 

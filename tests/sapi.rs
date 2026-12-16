@@ -9,18 +9,19 @@
 extern crate ext_php_rs;
 
 use ext_php_rs::builders::SapiBuilder;
-use ext_php_rs::embed::{
-    Embed, RequestInfo, Sapi, SapiHeader, SapiHeaders, SendHeadersResult, ServerContext,
-    ServerVarRegistrar, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown,
-    ext_php_rs_sapi_startup, worker_request_shutdown, worker_request_startup,
-    worker_reset_superglobals,
-};
+use ext_php_rs::embed::Embed;
 use ext_php_rs::ffi::{
     ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
     php_request_startup, sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::php_eval;
 use ext_php_rs::prelude::*;
+use ext_php_rs::sapi::{
+    RequestInfo, Sapi, SapiHeader, SapiHeaders, SendHeadersResult, ServerContext,
+    ServerVarRegistrar, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown,
+    ext_php_rs_sapi_startup, worker_request_shutdown, worker_request_startup,
+    worker_reset_superglobals,
+};
 use ext_php_rs::types::ZendStr;
 use ext_php_rs::zend::try_catch_first;
 #[cfg(feature = "observer")]
@@ -32,7 +33,7 @@ use std::ffi::c_char;
 use std::sync::Mutex;
 
 #[cfg(php_zts)]
-use ext_php_rs::embed::{
+use ext_php_rs::sapi::{
     PhpThreadGuard, ext_php_rs_sapi_per_thread_init, ext_php_rs_sapi_per_thread_shutdown,
 };
 #[cfg(php_zts)]

@@ -1,9 +1,9 @@
 use crate::builders::SapiBuilder;
-use crate::embed::SapiModule;
-use crate::embed::context::ServerContext;
-use crate::embed::server_vars::ServerVarRegistrar;
 use crate::error::Result;
 use crate::ffi::{ext_php_rs_sapi_globals, sapi_header_struct, sapi_headers_struct};
+use crate::sapi::SapiModule;
+use crate::sapi::context::ServerContext;
+use crate::sapi::server_vars::ServerVarRegistrar;
 use crate::types::Zval;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -164,7 +164,7 @@ impl SendHeadersResult {
 /// # Examples
 ///
 /// ```rust,no_run
-/// use ext_php_rs::embed::{Sapi, ServerContext, RequestInfo, ServerVarRegistrar};
+/// use ext_php_rs::sapi::{Sapi, ServerContext, RequestInfo, ServerVarRegistrar};
 ///
 /// struct MySapi;
 /// struct MyCtx;
@@ -409,10 +409,11 @@ extern "C" fn trampoline_register_server_variables<S: Sapi>(vars: *mut Zval) {
     });
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "embed"))]
 mod tests {
     use super::*;
-    use crate::embed::{Embed, RequestInfo};
+    use crate::embed::Embed;
+    use crate::sapi::RequestInfo;
     use std::panic::AssertUnwindSafe;
 
     struct PanicContext;
