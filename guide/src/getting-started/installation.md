@@ -66,6 +66,17 @@ make install
 The PHP CLI binary should now be located at `${PREFIX}/bin/php`
 and the `php-config` binary at `${PREFIX}/bin/php-config`.
 
+With the `embed` feature, ext-php-rs links `libphp`, the library of PHP's
+embed SAPI (`./configure --enable-embed`). The build finds it where PHP
+installs it: in the directory of `php-config --lib-dir` since PHP 8.4, and in
+`${PREFIX}/lib` before. A shared `libphp` outside the system library
+directories must also be found when the program runs, through
+`LD_LIBRARY_PATH` or an rpath:
+
+```sh
+RUSTFLAGS="-C link-arg=-Wl,-rpath,${PREFIX}/lib" cargo build --features embed
+```
+
 ## Next steps
 
 Now that we have our development environment in place,

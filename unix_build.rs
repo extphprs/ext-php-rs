@@ -86,7 +86,13 @@ impl PHPProvider for Provider {
 
     fn print_extra_link_args(&self) -> Result<()> {
         #[cfg(feature = "embed")]
-        println!("cargo:rustc-link-lib=php");
+        {
+            // `libphp` may be outside the directories the linker searches, as in a PHP
+            // built with `--prefix`.
+            let lib_dir = ext_php_rs_build::embed_lib_dir(&self.php_config)?;
+            println!("cargo:rustc-link-search=native={}", lib_dir.display());
+            println!("cargo:rustc-link-lib=php");
+        }
 
         Ok(())
     }
