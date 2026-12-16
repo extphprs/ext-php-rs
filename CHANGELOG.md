@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## [0.17.4](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.3...ext-php-rs-v0.17.4) - 2026-12-16
+
+### Added
+- *(php-build)* Build PHP as a static library to embed it in a binary ([#887](https://github.com/extphprs/ext-php-rs/pull/887)) (by @joelwurtz) [[#887](https://github.com/extphprs/ext-php-rs/issues/887)] 
+- *(sapi)* Let a binary embed PHP without the embed SAPI ([#893](https://github.com/extphprs/ext-php-rs/pull/893)) (by @joelwurtz) [[#893](https://github.com/extphprs/ext-php-rs/issues/893)] 
+
+### Fixed
+- *(build)* Link the `libphp` of a PHP outside the system library directories ([#892](https://github.com/extphprs/ext-php-rs/pull/892)) (by @joelwurtz) [[#892](https://github.com/extphprs/ext-php-rs/issues/892)] 
+- *(php-build)* Rerun the binary build script when `php-config` changes ([#888](https://github.com/extphprs/ext-php-rs/pull/888)) (by @ptondereau) [[#888](https://github.com/extphprs/ext-php-rs/issues/888)] 
+- *(sapi)* Zero the POST buffer and stop nested context borrows ([#889](https://github.com/extphprs/ext-php-rs/pull/889)) (by @ptondereau) [[#889](https://github.com/extphprs/ext-php-rs/issues/889)] 
+
+### Other
+- Stop the hour-long embed and coverage jobs ([#890](https://github.com/extphprs/ext-php-rs/pull/890)) (by @ptondereau) [[#890](https://github.com/extphprs/ext-php-rs/issues/890)] 
 ## [0.17.3](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.2...ext-php-rs-v0.17.3) - 2026-12-13
 
 ### Added
