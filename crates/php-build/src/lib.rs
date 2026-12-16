@@ -56,6 +56,38 @@ pub fn path_from_env(key: &str) -> Option<PathBuf> {
     std::env::var_os(key).map(PathBuf::from)
 }
 
+/// Returns the directory of `libphp`, the library of PHP's embed SAPI, for the
+/// `php-config` at `php_config`.
+///
+/// The embed SAPI installs `libphp` in the directory that `php-config
+/// --lib-dir` gives since PHP 8.4, and in `<prefix>/lib` before. `php-config`
+/// shows its usage and fails for `--lib-dir` before PHP 8.4.
+///
+/// # Errors
+///
+/// Returns an error if `php-config` cannot run, or gives no prefix.
+pub fn embed_lib_dir(php_config: &Path) -> Result<PathBuf> {
+    if let Some(dir) = php_config_value(php_config, "--lib-dir")? {
+        return Ok(dir.into());
+    }
+    let prefix = php_config_value(php_config, "--prefix")?
+        .with_context(|| format!("`{} --prefix` gave no prefix", php_config.display()))?;
+    Ok(PathBuf::from(prefix).join("lib"))
+}
+
+/// The output of `php-config <arg>`, `None` if it fails or prints nothing.
+fn php_config_value(php_config: &Path, arg: &str) -> Result<Option<String>> {
+    let output = Command::new(php_config)
+        .arg(arg)
+        .output()
+        .with_context(|| format!("Failed to run `{} {arg}`", php_config.display()))?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Ok((!value.is_empty()).then_some(value))
+}
+
 /// Finds the location of the PHP executable.
 ///
 /// # Errors
