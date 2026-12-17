@@ -337,6 +337,38 @@ fn worker_cycle_runs_the_shutdown_functions_once() {
 }
 
 #[test]
+fn worker_shutdown_survives_a_failing_output_handler() {
+    let (shutdown, startup, next) = with_php(|| {
+        eval_long("ob_start(fn ($b) => undefined_fn()) ? 1 : 0");
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        let shutdown = unsafe { worker_request_shutdown() };
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        let startup = unsafe { worker_request_startup() };
+        (shutdown, startup, eval_long("1 + 2"))
+    });
+
+    assert!(shutdown.is_ok(), "{shutdown:?}");
+    assert!(startup.is_ok(), "{startup:?}");
+    assert_eq!(next, Some(3));
+}
+
+#[test]
+fn worker_shutdown_survives_a_failing_header_callback() {
+    let (shutdown, startup, next) = with_php_ini(c"output_buffering=0", || {
+        eval_long("header_register_callback(fn () => undefined_fn()) ? 1 : 0");
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        let shutdown = unsafe { worker_request_shutdown() };
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        let startup = unsafe { worker_request_startup() };
+        (shutdown, startup, eval_long("1 + 2"))
+    });
+
+    assert!(shutdown.is_ok(), "{shutdown:?}");
+    assert!(startup.is_ok(), "{startup:?}");
+    assert_eq!(next, Some(3));
+}
+
+#[test]
 fn worker_cycle_resets_the_connection_status() {
     let status = with_php(|| {
         ProcessGlobals::get_mut().connection_status = 1;

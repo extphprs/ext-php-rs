@@ -41,14 +41,24 @@ int ext_php_rs_worker_request_shutdown(void) {
     php_call_shutdown_functions();
     php_free_shutdown_functions();
   }
+  if (!ext_php_rs_worker_needs_restart()) {
+    zend_try {
+      php_output_end_all();
+    } zend_end_try();
+    zend_try {
+      zend_unset_timeout();
+    } zend_end_try();
+    zend_try {
+      php_output_deactivate();
+    } zend_end_try();
+  }
   if (ext_php_rs_worker_needs_restart()) {
     php_request_shutdown(NULL);
     return SUCCESS;
   }
-  php_output_end_all();
-  zend_unset_timeout();
-  php_output_deactivate();
-  sapi_deactivate_module();
+  zend_try {
+    sapi_deactivate_module();
+  } zend_end_try();
   sapi_deactivate_destroy();
   return SUCCESS;
 }
