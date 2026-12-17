@@ -306,8 +306,12 @@ fn test_sapi_multithread() {
 
 extern "C" fn register_vars(vars: *mut ext_php_rs::types::Zval) {
     let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
-    registrar.register("SERVER_SOFTWARE", "registrar-test/1.0");
-    registrar.register("REQUEST_METHOD", "POST");
+    assert!(
+        registrar
+            .register("SERVER_SOFTWARE", "registrar-test/1.0")
+            .is_ok()
+    );
+    assert!(registrar.register("REQUEST_METHOD", "POST").is_ok());
 }
 
 // --- Test context and SAPI trait implementations ---
@@ -378,7 +382,11 @@ impl Sapi for TestSapi {
     }
 
     fn register_server_variables(_ctx: &mut TestContext, registrar: &mut ServerVarRegistrar) {
-        registrar.register("SERVER_SOFTWARE", "test-sapi/1.0");
+        assert!(
+            registrar
+                .register("SERVER_SOFTWARE", "test-sapi/1.0")
+                .is_ok()
+        );
     }
 }
 

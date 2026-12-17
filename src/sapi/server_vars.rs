@@ -1,4 +1,5 @@
 use crate::alloc::{efree, estrndup};
+use crate::error::{Error, Result};
 use crate::ffi::{PARSE_SERVER, php_register_variable_safe};
 use crate::types::Zval;
 use crate::zend::SapiModule;
@@ -15,7 +16,7 @@ use std::ffi::{c_char, c_int, c_uint};
 ///
 /// unsafe extern "C" fn register_vars(vars: *mut Zval) {
 ///     let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
-///     registrar.register("SERVER_SOFTWARE", "my-server/1.0");
+///     registrar.register("SERVER_SOFTWARE", "my-server/1.0").ok();
 /// }
 /// ```
 pub struct ServerVarRegistrar {
@@ -45,20 +46,23 @@ impl ServerVarRegistrar {
 
     /// Registers a server variable with a string value.
     ///
-    /// The value goes through the input filter of the SAPI first, as for the
-    /// variables that PHP registers itself. Thus `filter_input(INPUT_SERVER,
-    /// ...)` sees it.
+    /// The value goes through the input filter of the SAPI first, as in the
+    /// SAPIs of PHP. Thus `filter_input(INPUT_SERVER, ...)` sees it. The filter
+    /// decides what PHP stores: ext/filter stores the value itself, and a
+    /// custom filter can drop it.
     ///
-    /// Returns `false` and registers nothing if `name` contains a NUL byte or
-    /// if the input filter rejects the value.
-    pub fn register(&mut self, name: &str, value: &str) -> bool {
-        if name.as_bytes().contains(&0) {
-            return false;
+    /// # Errors
+    ///
+    /// * [`Error::InvalidCString`] - If `name` contains a NUL byte. Nothing is
+    ///   registered.
+    pub fn register(&mut self, name: &str, value: &str) -> Result<()> {
+        if let Some(position) = name.bytes().position(|byte| byte == 0) {
+            return Err(Error::InvalidCString { position });
         }
         let c_name = estrndup(name.as_bytes());
         let mut c_value = estrndup(value.as_bytes());
         let mut new_len = value.len();
-        let accepted = self.input_filter.is_none_or(|input_filter| {
+        let caller_stores = self.input_filter.is_none_or(|input_filter| {
             // SAFETY: `input_filter` has the contract of
             // `sapi_module.input_filter`: `c_name` is a NUL-terminated string,
             // `c_value` points to `value.len()` bytes and a NUL from `emalloc`,
@@ -76,7 +80,7 @@ impl ServerVarRegistrar {
             };
             kept != 0
         });
-        if accepted {
+        if caller_stores {
             // SAFETY: `self.track_vars` was provided by the caller of
             // `from_raw`, who guarantees it points to the live
             // `track_vars_array` zval for the duration of this callback.
@@ -91,6 +95,6 @@ impl ServerVarRegistrar {
             efree(c_value.cast());
             efree(c_name.cast());
         }
-        accepted
+        Ok(())
     }
 }

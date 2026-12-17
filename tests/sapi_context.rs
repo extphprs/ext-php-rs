@@ -5,6 +5,7 @@
 extern crate ext_php_rs;
 
 use ext_php_rs::embed::Embed;
+use ext_php_rs::error::{Error, Result};
 use ext_php_rs::ffi::{
     ZEND_RESULT_CODE_SUCCESS, php_default_input_filter, php_module_shutdown, php_module_startup,
     php_request_shutdown, php_request_startup, sapi_module, sapi_shutdown, sapi_startup,
@@ -39,7 +40,7 @@ struct Ctx {
     end_headers: usize,
     response_code: i32,
     status_line: Option<String>,
-    registered: Vec<bool>,
+    registered: Vec<Result<()>>,
 }
 
 impl ServerContext for Ctx {
@@ -254,9 +255,9 @@ fn registered_server_variables_go_through_the_input_filter() {
         || {
             request(&mut ctx, || {
                 eval_string(
-                    "extension_loaded('filter')
+                    "($_SERVER['SERVER_SOFTWARE'] ?? 'null') . '|' . (extension_loaded('filter')
                         ? filter_input(INPUT_SERVER, 'SERVER_SOFTWARE') ?? 'null'
-                        : (isset($_SERVER['REJECTED']) ? 'kept' : 'rejected')",
+                        : (isset($_SERVER['REJECTED']) ? 'kept' : 'rejected'))",
                 )
             })
         },
@@ -265,12 +266,19 @@ fn registered_server_variables_go_through_the_input_filter() {
     assert!(
         matches!(
             seen.flatten().as_deref(),
-            Some("recording/1.0" | "rejected")
+            Some("recording/1.0|recording/1.0" | "recording/1.0|rejected")
         ),
         "{:?}",
         ctx.registered
     );
-    assert_eq!(ctx.registered[..2], [true, false]);
+    assert!(
+        matches!(
+            ctx.registered[..],
+            [Ok(()), Err(Error::InvalidCString { position: 3 }), Ok(())]
+        ),
+        "{:?}",
+        ctx.registered
+    );
 }
 
 #[test]

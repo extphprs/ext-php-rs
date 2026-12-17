@@ -209,7 +209,9 @@ let module = SapiBuilder::new("my-sapi", "My SAPI")
 ## Registering `$_SERVER` variables
 
 Override `register_server_variables` in the `Sapi` trait to populate
-`$_SERVER`:
+`$_SERVER`. `register` sends each value through the input filter of the SAPI.
+The filter decides how PHP stores the value. `register` returns
+`Error::InvalidCString` if the name contains a NUL byte.
 
 ```rust,ignore
 use ext_php_rs::sapi::{Sapi, ServerVarRegistrar};
@@ -231,8 +233,8 @@ use ext_php_rs::sapi::{Sapi, ServerVarRegistrar};
         _ctx: &mut Ctx,
         registrar: &mut ServerVarRegistrar,
     ) {
-        registrar.register("SERVER_SOFTWARE", "my-server/1.0");
-        registrar.register("SERVER_PROTOCOL", "HTTP/1.1");
+        registrar.register("SERVER_SOFTWARE", "my-server/1.0").ok();
+        registrar.register("SERVER_PROTOCOL", "HTTP/1.1").ok();
     }
 # }
 ```

@@ -67,7 +67,7 @@ extern "C" fn register_request_number(vars: *mut Zval) {
     // registrar does not outlive the call.
     let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
     let number = REQUEST_NUMBER.load(Ordering::SeqCst).to_string();
-    assert!(registrar.register("REQUEST_NUMBER", &number));
+    assert!(registrar.register("REQUEST_NUMBER", &number).is_ok());
 }
 
 #[php_function]
