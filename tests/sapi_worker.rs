@@ -1,0 +1,459 @@
+//! Worker lifecycle, eval and teardown tests for a custom SAPI.
+#![cfg_attr(windows, feature(abi_vectorcall))]
+#![cfg(feature = "embed")]
+#![allow(missing_docs, clippy::must_use_candidate)]
+
+use ext_php_rs::builders::SapiBuilder;
+use ext_php_rs::ffi::{
+    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_register_variable,
+    php_request_shutdown, php_request_startup, sapi_header_struct, sapi_shutdown, sapi_startup,
+};
+use ext_php_rs::prelude::*;
+use ext_php_rs::sapi::{
+    PhpThreadGuard, ScriptError, WorkerError, cleanup_sapi_allocations, eval,
+    ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup, run_script, worker_request_shutdown,
+    worker_request_startup,
+};
+use ext_php_rs::types::Zval;
+use ext_php_rs::zend::{ExecutorGlobals, ProcessGlobals, try_catch_first};
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+static SAPI_TEST_MUTEX: Mutex<()> = Mutex::new(());
+static OUTPUT: Mutex<String> = Mutex::new(String::new());
+static REQUEST_NUMBER: AtomicU32 = AtomicU32::new(0);
+static HEADERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static FLUSHES: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn capture_output(str: *const c_char, str_length: usize) -> usize {
+    if str.is_null() || str_length == 0 {
+        return 0;
+    }
+    // SAFETY: the SAPI `ub_write` contract gives `str_length` readable bytes
+    // at the non-null `str` for the duration of the call.
+    // https://github.com/php/php-src/blob/d7edfa9140f/main/output.c#L1124-L1131
+    let bytes = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
+    OUTPUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push_str(&String::from_utf8_lossy(bytes));
+    str_length
+}
+
+extern "C" fn capture_header(header: *mut sapi_header_struct, _server_context: *mut c_void) {
+    // SAFETY: PHP passes null or a header of the live `SG(sapi_headers)` list,
+    // whose `header` holds `header_len` bytes, for the duration of the call.
+    // https://github.com/php/php-src/blob/d7edfa9140f/main/SAPI.c#L916-L931
+    let Some(header) = (unsafe { header.as_ref() }) else {
+        return;
+    };
+    // SAFETY: see above.
+    let bytes =
+        unsafe { std::slice::from_raw_parts(header.header.cast::<u8>(), header.header_len) };
+    HEADERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(String::from_utf8_lossy(bytes).into_owned());
+}
+
+extern "C" fn count_flush(_server_context: *mut c_void) {
+    FLUSHES.fetch_add(1, Ordering::SeqCst);
+}
+
+extern "C" fn register_request_number(vars: *mut Zval) {
+    let value = CString::new(REQUEST_NUMBER.load(Ordering::SeqCst).to_string()).unwrap();
+    // SAFETY: PHP passes the live `$_SERVER` array, and both strings are
+    // NUL-terminated and outlive the call, which copies them.
+    unsafe { php_register_variable(c"REQUEST_NUMBER".as_ptr(), value.as_ptr(), vars.cast()) };
+}
+
+#[php_function]
+pub fn shutdown_from_php() -> String {
+    // SAFETY: the call is refused because PHP runs this function.
+    match unsafe { worker_request_shutdown() } {
+        Err(WorkerError::ExecutionActive) => "refused".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+#[php_function]
+pub fn upper_output(buffer: &str, _phase: i64) -> String {
+    buffer.to_uppercase()
+}
+
+#[php_module]
+pub fn module(module: ModuleBuilder) -> ModuleBuilder {
+    module
+        .function(wrap_function!(shutdown_from_php))
+        .function(wrap_function!(upper_output))
+}
+
+fn output() -> String {
+    OUTPUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+fn clear_output() {
+    OUTPUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+}
+
+fn headers() -> Vec<String> {
+    HEADERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+fn with_php<R>(f: impl FnOnce() -> R) -> R {
+    run_php(None, f, || ()).0
+}
+
+fn with_php_ini<R>(ini: &'static CStr, f: impl FnOnce() -> R) -> R {
+    run_php(Some(ini), f, || ()).0
+}
+
+fn run_php<R, T>(
+    ini: Option<&'static CStr>,
+    f: impl FnOnce() -> R,
+    after_teardown: impl FnOnce() -> T,
+) -> (R, T) {
+    let _guard = SAPI_TEST_MUTEX
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    clear_output();
+    HEADERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+    let builder = SapiBuilder::new("test-worker", "Test Worker")
+        .ub_write_function(capture_output)
+        .send_header_function(capture_header)
+        .flush_function(count_flush)
+        .register_server_variables_function(register_request_number);
+    let mut sapi = builder.build().unwrap();
+    let sapi = &raw mut sapi;
+    // SAFETY: one SAPI at a time under the mutex, started and stopped in
+    // order on this thread, and freed after `sapi_shutdown`.
+    unsafe {
+        ext_php_rs_sapi_startup();
+        sapi_startup(sapi);
+        if let Some(ini) = ini {
+            (*sapi).ini_entries = ini.as_ptr().cast_mut();
+        }
+        php_module_startup(sapi, get_module());
+        assert_eq!(php_request_startup(), ZEND_RESULT_CODE_SUCCESS);
+    }
+    let result = f();
+    // SAFETY: see above.
+    unsafe {
+        php_request_shutdown(std::ptr::null_mut());
+        php_module_shutdown();
+        sapi_shutdown();
+        ext_php_rs_sapi_shutdown();
+        cleanup_sapi_allocations(sapi);
+    }
+    (result, after_teardown())
+}
+
+fn cycle() {
+    // SAFETY: a request runs on this thread and no value of it is used after.
+    unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
+    // SAFETY: PHP runs on this thread and the previous request stopped.
+    unsafe { worker_request_startup() }.expect("worker startup failed");
+}
+
+fn eval_long(code: &str) -> Option<i64> {
+    try_catch_first(|| eval(code).ok().and_then(|z| z.long()))
+        .ok()
+        .flatten()
+}
+
+#[test]
+fn thread_guard_on_the_startup_thread_keeps_its_state() {
+    let value = with_php(|| {
+        drop(PhpThreadGuard::new());
+        eval_long("1 + 2")
+    });
+
+    assert_eq!(value, Some(3));
+}
+
+#[cfg(php_zts)]
+#[test]
+fn thread_guard_inside_a_guard_keeps_the_thread_state() {
+    let kept = with_php(|| {
+        std::thread::spawn(|| {
+            let _outer = PhpThreadGuard::new();
+            drop(PhpThreadGuard::new());
+            // SAFETY: reads the TLS slot of this thread.
+            !unsafe { ext_php_rs::ffi::tsrm_get_ls_cache() }.is_null()
+        })
+        .join()
+        .unwrap()
+    });
+
+    assert!(kept);
+}
+
+#[test]
+fn worker_shutdown_twice_is_refused() {
+    let (second, startup) = with_php(|| {
+        // SAFETY: a request runs, and the second call is refused.
+        let first = unsafe { worker_request_shutdown() };
+        assert!(first.is_ok());
+        // SAFETY: refused, the request is already stopped.
+        let second = unsafe { worker_request_shutdown() };
+        // SAFETY: PHP runs on this thread and the request stopped.
+        let startup = unsafe { worker_request_startup() };
+        (second, startup)
+    });
+
+    assert!(matches!(second, Err(WorkerError::OutOfOrder)));
+    assert!(startup.is_ok());
+}
+
+#[test]
+fn worker_startup_without_shutdown_is_refused() {
+    // SAFETY: refused, the request of this thread still runs.
+    let startup = with_php(|| unsafe { worker_request_startup() });
+
+    assert!(matches!(startup, Err(WorkerError::OutOfOrder)));
+}
+
+#[test]
+fn worker_shutdown_from_php_is_refused() {
+    let answer = with_php(|| {
+        try_catch_first(|| eval("shutdown_from_php()").ok().and_then(|z| z.string()))
+            .ok()
+            .flatten()
+    });
+
+    assert_eq!(answer.as_deref(), Some("refused"));
+}
+
+#[test]
+fn worker_cycle_restarts_the_execution_timer() {
+    let value = with_php(|| {
+        eval_long("set_time_limit(1) ? 1 : 0");
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        unsafe { worker_request_shutdown() }.unwrap();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(1200) {
+            std::hint::spin_loop();
+        }
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        unsafe { worker_request_startup() }.unwrap();
+        eval_long("(function () { for ($i = 0; $i < 10; $i++) {} return 7; })()")
+    });
+
+    assert_eq!(value, Some(7));
+}
+
+#[test]
+fn eval_returns_an_uncaught_exception() {
+    let (class, next) = with_php(|| {
+        let class = try_catch_first(|| match eval("throw new LogicException('boom')") {
+            Err(ScriptError::ExecuteError(Some(exception))) => exception.get_class_name().ok(),
+            _ => None,
+        })
+        .ok()
+        .flatten();
+        (class, eval_long("1 + 2"))
+    });
+
+    assert_eq!(class.as_deref(), Some("LogicException"));
+    assert_eq!(next, Some(3));
+}
+
+#[test]
+fn eval_reports_exit() {
+    let (status, next) = with_php(|| {
+        let status = try_catch_first(|| match eval("exit(3)") {
+            Err(ScriptError::Exit(status)) => Some(status),
+            _ => None,
+        })
+        .ok()
+        .flatten();
+        (status, eval_long("1 + 2"))
+    });
+
+    assert_eq!(status, Some(3));
+    assert_eq!(next, Some(3));
+}
+
+#[cfg(not(php_zts))]
+fn compiler_options() -> u32 {
+    // SAFETY: NTS PHP keeps the compiler globals in one static, and only this
+    // thread runs PHP under the test mutex.
+    unsafe { ext_php_rs::ffi::compiler_globals.compiler_options }
+}
+
+#[cfg(not(php_zts))]
+#[test]
+fn eval_restores_the_compiler_options_after_a_compile_error() {
+    let (before, after, bailout) = with_php(|| {
+        let before = compiler_options();
+        let bailout = try_catch_first(|| eval("new class { const A = 1; const A = 2; }"))
+            .map_or(true, |result| result.is_err_and(|err| err.is_bailout()));
+        (before, compiler_options(), bailout)
+    });
+
+    assert!(bailout);
+    assert_ne!(before, 0);
+    assert_eq!(after, before);
+}
+
+#[test]
+fn eval_restores_no_extensions_after_a_fatal_error() {
+    let (bailout, no_extensions) = with_php(|| {
+        let bailout = try_catch_first(|| eval("trigger_error('fatal', E_USER_ERROR)"))
+            .map_or(true, |result| result.is_err_and(|err| err.is_bailout()));
+        (bailout, ExecutorGlobals::get().no_extensions)
+    });
+
+    assert!(bailout);
+    assert!(!no_extensions);
+}
+
+#[test]
+fn worker_cycle_runs_the_shutdown_functions_once() {
+    let (after_first, after_second) = with_php(|| {
+        eval_long("register_shutdown_function(function () { echo 'S'; }) ?? 1");
+        cycle();
+        let after_first = output();
+        cycle();
+        (after_first, output())
+    });
+
+    assert_eq!(after_first.matches('S').count(), 1);
+    assert_eq!(after_second.matches('S').count(), 1);
+}
+
+#[test]
+fn worker_cycle_resets_the_connection_status() {
+    let status = with_php(|| {
+        ProcessGlobals::get_mut().connection_status = 1;
+        cycle();
+        eval_long("connection_status()")
+    });
+
+    assert_eq!(status, Some(0));
+}
+
+#[test]
+fn worker_cycle_refreshes_server_for_compiled_code() {
+    let (first, second) = with_php(|| {
+        REQUEST_NUMBER.store(1, Ordering::SeqCst);
+        let first = eval_long(
+            "(function () { $GLOBALS['f'] = fn () => (int) $_SERVER['REQUEST_NUMBER']; return $GLOBALS['f'](); })()",
+        );
+        REQUEST_NUMBER.store(2, Ordering::SeqCst);
+        cycle();
+        (first, eval_long("$f()"))
+    });
+
+    assert_eq!(first, Some(1));
+    assert_eq!(second, Some(2));
+}
+
+#[test]
+fn run_script_reports_a_missing_file_as_a_bailout() {
+    let bailout = with_php(|| {
+        try_catch_first(|| run_script("tests/missing-script.php"))
+            .map_or(true, |result| result.is_err_and(|err| err.is_bailout()))
+    });
+
+    assert!(bailout);
+}
+
+#[cfg(unix)]
+#[test]
+fn run_script_accepts_a_non_utf8_path() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::env::temp_dir().join(format!("ext-php-rs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(std::ffi::OsStr::from_bytes(b"script-\xff.php"));
+    std::fs::write(&path, "<?php $ran = 5;").unwrap();
+
+    let ran = with_php(|| {
+        let ok = try_catch_first(|| run_script(&path).is_ok()).unwrap_or(false);
+        ok.then(|| eval_long("$ran")).flatten()
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert_eq!(ran, Some(5));
+}
+
+#[test]
+fn cleanup_clears_the_global_sapi_name() {
+    let ((), name) = run_php(
+        None,
+        || (),
+        // SAFETY: PHP is stopped and the mutex is held, so nothing writes the
+        // global `sapi_module` during the read.
+        || unsafe { ext_php_rs::ffi::sapi_module.name },
+    );
+
+    assert!(name.is_null());
+}
+
+#[test]
+fn worker_request_starts_the_output_buffer() {
+    let levels = with_php_ini(c"output_buffering=4096", || {
+        let first = eval_long("ob_get_level()");
+        cycle();
+        (first, eval_long("ob_get_level()"))
+    });
+
+    assert_eq!(levels, (Some(1), Some(1)));
+}
+
+#[test]
+fn worker_request_starts_the_output_handler() {
+    let output = with_php_ini(c"output_handler=upper_output\noutput_buffering=0", || {
+        cycle();
+        clear_output();
+        eval_long("print 'b'");
+        cycle();
+        output()
+    });
+
+    assert_eq!(output, "B");
+}
+
+#[test]
+fn worker_request_sets_implicit_flush() {
+    let flushes = with_php_ini(c"implicit_flush=1\noutput_buffering=0", || {
+        cycle();
+        FLUSHES.store(0, Ordering::SeqCst);
+        eval_long("print 'b'");
+        FLUSHES.load(Ordering::SeqCst)
+    });
+
+    assert!(flushes > 0);
+}
+
+#[test]
+fn worker_request_sends_the_php_version_header() {
+    let headers = with_php_ini(c"expose_php=1\noutput_buffering=0", || {
+        cycle();
+        HEADERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        eval_long("print 'b'");
+        headers()
+    });
+
+    assert!(
+        headers.iter().any(|h| h.starts_with("X-Powered-By: PHP/")),
+        "{headers:?}"
+    );
+}

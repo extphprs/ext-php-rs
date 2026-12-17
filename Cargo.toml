@@ -125,6 +125,11 @@ name = "sapi_tests"
 path = "tests/sapi.rs"
 
 [[test]]
+name = "sapi_worker"
+path = "tests/sapi_worker.rs"
+required-features = ["embed"]
+
+[[test]]
 name = "module_restart"
 path = "tests/module_restart.rs"
 required-features = ["embed", "closure"]

@@ -120,10 +120,6 @@ fn embed_functions_are_the_sapi_functions() {
         embed::ext_php_rs_worker_request_startup,
         sapi::ext_php_rs_worker_request_startup,
     );
-    same(
-        embed::ext_php_rs_worker_reset_superglobals,
-        sapi::ext_php_rs_worker_reset_superglobals,
-    );
     #[cfg(php82)]
     same(
         embed::ext_php_rs_php_ini_builder_deinit,
@@ -134,10 +130,6 @@ fn embed_functions_are_the_sapi_functions() {
         sapi::worker_request_shutdown,
     );
     same(embed::worker_request_startup, sapi::worker_request_startup);
-    same(
-        embed::worker_reset_superglobals,
-        sapi::worker_reset_superglobals,
-    );
 }
 
 #[test]
@@ -146,7 +138,7 @@ fn embed_error_keeps_its_variants() {
 
     assert_eq!(describe(&error), "invalid path");
     assert!(!error.is_bailout());
-    assert_eq!(error.to_string(), "failed to open the script file");
+    assert_eq!(error.to_string(), "the script path is not valid UTF-8");
 }
 
 #[test]

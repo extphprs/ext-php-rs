@@ -4,6 +4,9 @@
 #include "php_main.h"
 #include "zend_compile.h"
 #include "zend_exceptions.h"
+#include "ext/standard/basic_functions.h"
+
+#define EXT_PHP_RS_WORKER_EXECUTION_ACTIVE 1
 
 static bool ext_php_rs_worker_needs_restart(void) {
 #ifdef ZEND_HAS_OOM
@@ -14,34 +17,77 @@ static bool ext_php_rs_worker_needs_restart(void) {
   return CG(unclean_shutdown);
 }
 
-void ext_php_rs_worker_request_shutdown(void) {
+static bool ext_php_rs_worker_output_handler(zval *handler) {
+#if PHP_VERSION_ID >= 80600
+  if (!PG(output_handler)) {
+    return false;
+  }
+  ZVAL_STR(handler, zend_string_dup(PG(output_handler), false));
+#else
+  if (!PG(output_handler) || !PG(output_handler)[0]) {
+    return false;
+  }
+  ZVAL_STRING(handler, PG(output_handler));
+#endif
+  return true;
+}
+
+int ext_php_rs_worker_request_shutdown(void) {
+  if (EG(current_execute_data)) {
+    return EXT_PHP_RS_WORKER_EXECUTION_ACTIVE;
+  }
   zend_clear_exception();
+  if (!ext_php_rs_worker_needs_restart()) {
+    php_call_shutdown_functions();
+    php_free_shutdown_functions();
+  }
   if (ext_php_rs_worker_needs_restart()) {
     php_request_shutdown(NULL);
-    return;
+    return SUCCESS;
   }
   php_output_end_all();
+  zend_unset_timeout();
   php_output_deactivate();
   sapi_deactivate_module();
   sapi_deactivate_destroy();
-}
-
-int ext_php_rs_worker_request_startup(void) {
-  if (EG(flags) & EG_FLAGS_IN_SHUTDOWN) {
-    return php_request_startup();
-  }
-  php_output_activate();
-  sapi_activate();
-  zend_activate_auto_globals();
   return SUCCESS;
 }
 
-void ext_php_rs_worker_reset_superglobals(void) {
-  zend_is_auto_global_str(ZEND_STRL("_SERVER"));
-  zend_is_auto_global_str(ZEND_STRL("_GET"));
-  zend_is_auto_global_str(ZEND_STRL("_POST"));
-  zend_is_auto_global_str(ZEND_STRL("_COOKIE"));
-  zend_is_auto_global_str(ZEND_STRL("_REQUEST"));
-  zend_is_auto_global_str(ZEND_STRL("_ENV"));
-  zend_is_auto_global_str(ZEND_STRL("_FILES"));
+int ext_php_rs_worker_request_startup(void) {
+  if (EG(current_execute_data)) {
+    return EXT_PHP_RS_WORKER_EXECUTION_ACTIVE;
+  }
+  if (EG(flags) & EG_FLAGS_IN_SHUTDOWN) {
+    return php_request_startup();
+  }
+  PG(header_is_being_sent) = 0;
+  PG(connection_status) = PHP_CONNECTION_NORMAL;
+  php_output_activate();
+  sapi_activate();
+  if (PG(max_input_time) == -1) {
+    zend_set_timeout(EG(timeout_seconds), 1);
+  } else {
+    zend_set_timeout(PG(max_input_time), 1);
+  }
+  if (PG(expose_php) && !SG(headers_sent)) {
+    sapi_add_header(SAPI_PHP_VERSION_HEADER, sizeof(SAPI_PHP_VERSION_HEADER) - 1, 1);
+  }
+  zval handler;
+  if (ext_php_rs_worker_output_handler(&handler)) {
+    php_output_start_user(&handler, 0, PHP_OUTPUT_HANDLER_STDFLAGS);
+    zval_ptr_dtor(&handler);
+  } else if (PG(output_buffering)) {
+    php_output_start_user(NULL, PG(output_buffering) > 1 ? PG(output_buffering) : 0,
+                          PHP_OUTPUT_HANDLER_STDFLAGS);
+  } else if (PG(implicit_flush)) {
+    php_output_set_implicit_flush(1);
+  }
+  zend_activate_auto_globals();
+  zend_auto_global *auto_global;
+  ZEND_HASH_FOREACH_PTR(CG(auto_globals), auto_global) {
+    if (auto_global->jit && auto_global->armed && auto_global->auto_global_callback) {
+      auto_global->armed = auto_global->auto_global_callback(auto_global->name);
+    }
+  } ZEND_HASH_FOREACH_END();
+  return SUCCESS;
 }

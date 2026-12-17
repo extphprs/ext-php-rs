@@ -39,6 +39,24 @@ unsafe impl Sync for SapiModule {}
 ///   the caller must not have overwritten them with foreign pointers.
 pub unsafe fn cleanup_sapi_allocations(module: *mut SapiModule) {
     let module = unsafe { &mut *module };
+    // SAFETY: the caller calls this after `sapi_shutdown`, so no PHP code
+    // reads the global `sapi_module` copy any more. It keeps the four string
+    // pointers that `sapi_startup` copied from `module`, and nulling them
+    // stops `php_sapi_name()` and the SAPI getters from reading freed memory.
+    // https://github.com/php/php-src/blob/d7edfa9140f/main/SAPI.c#L65-L68
+    let global = &raw mut crate::ffi::sapi_module;
+    unsafe {
+        for (field, own) in [
+            (&raw mut (*global).name, module.name),
+            (&raw mut (*global).pretty_name, module.pretty_name),
+            (&raw mut (*global).executable_location, module.executable_location),
+            (&raw mut (*global).php_ini_path_override, module.php_ini_path_override),
+        ] {
+            if *field == own {
+                *field = ptr::null_mut();
+            }
+        }
+    }
 
     if !module.name.is_null() {
         unsafe { drop(CString::from_raw(module.name)) };
