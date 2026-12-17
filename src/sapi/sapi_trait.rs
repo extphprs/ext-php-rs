@@ -1,3 +1,4 @@
+use crate::alloc::{efree, estrndup};
 use crate::builders::SapiBuilder;
 use crate::error::Result;
 use crate::ffi::{
@@ -5,7 +6,6 @@ use crate::ffi::{
 };
 use crate::sapi::SapiModule;
 use crate::sapi::context::{RequestInfo, ServerContext};
-use crate::alloc::{efree, estrndup};
 use crate::sapi::server_vars::ServerVarRegistrar;
 use crate::types::Zval;
 use crate::zend::sapi_activate::sapi_globals_borrowed;
@@ -387,10 +387,7 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
         STATE.with(|state| state.request.get().is_none() && !state.in_callback.get()),
         "Sapi::run_request already runs on this thread"
     );
-    assert!(
-        !sapi_globals_borrowed(),
-        "a SapiGlobals guard is alive"
-    );
+    assert!(!sapi_globals_borrowed(), "a SapiGlobals guard is alive");
 
     let mut info = RequestInfo::default();
     ctx.init_request_info(&mut info);
@@ -602,14 +599,16 @@ extern "C" fn trampoline_send_headers<S: Sapi>(sapi_headers: *mut sapi_headers_s
     let Some(sapi_headers) = NonNull::new(sapi_headers) else {
         return fallback;
     };
-    // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
-    // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
-    // The pointer is non-null (checked above), aligned, and valid for the
-    // duration of this callback. `http_status_line` is null or a string that
-    // `sapi_header_op` allocated with `estrdup`. The snapshot copies the
-    // values, so no reference outlives the callback.
-    let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
-    with_server_context::<S, c_int>(fallback, |ctx| S::send_headers(ctx, &headers).into_c_int())
+    with_server_context::<S, c_int>(fallback, |ctx| {
+        // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
+        // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
+        // The pointer is non-null (checked above), aligned, and valid for the
+        // duration of this callback. `http_status_line` is null or a string that
+        // `sapi_header_op` allocated with `estrdup`. The snapshot copies the
+        // values, so no reference outlives the callback.
+        let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
+        S::send_headers(ctx, &headers).into_c_int()
+    })
 }
 
 extern "C" fn trampoline_send_header<S: Sapi>(
