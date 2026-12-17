@@ -7,12 +7,12 @@ use std::{
     panic::AssertUnwindSafe,
     ptr,
     sync::{
-        Arc, OnceLock,
+        OnceLock,
         atomic::{AtomicPtr, Ordering},
     },
 };
 
-use parking_lot::RwLock;
+use parking_lot::Mutex;
 
 use crate::{
     error::{Error, Result},
@@ -44,13 +44,16 @@ impl fmt::Debug for ActivateCallback {
     }
 }
 
-static CALLBACK: RwLock<Option<Arc<ActivateCallback>>> = RwLock::new(None);
+static CALLBACK: AtomicPtr<ActivateCallback> = AtomicPtr::new(ptr::null_mut());
+static CALLBACKS: Mutex<Vec<&'static ActivateCallback>> = Mutex::new(Vec::new());
 static USER_SHUTDOWN: OnceLock<Shutdown> = OnceLock::new();
 static PREVIOUS: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 
 pub(crate) fn set_callback(callback: Option<ActivateCallback>) {
     if let Some(callback) = callback {
-        *CALLBACK.write() = Some(Arc::new(callback));
+        let callback: &'static ActivateCallback = Box::leak(Box::new(callback));
+        CALLBACKS.lock().push(callback);
+        CALLBACK.store(ptr::from_ref(callback).cast_mut(), Ordering::Release);
     }
 }
 
@@ -67,7 +70,7 @@ pub(crate) fn set_callback(callback: Option<ActivateCallback>) {
 /// If `EG(current_module)` is null, that is when the caller is not the MINIT
 /// that `zend_startup_module_ex` runs.
 pub(crate) unsafe fn install(ty: c_int) -> Result<()> {
-    if CALLBACK.read().is_none() {
+    if CALLBACK.load(Ordering::Acquire).is_null() {
         return Ok(());
     }
     if ty == MODULE_TEMPORARY.cast_signed() {
@@ -140,7 +143,20 @@ fn previous() -> Option<Activate> {
     (!previous.is_null()).then(|| unsafe { mem::transmute::<*mut (), Activate>(previous) })
 }
 
-pub(crate) fn sapi_globals_borrowed_mut() -> bool {
+/// Returns `true` while a [`SapiGlobals`](crate::zend::SapiGlobals) guard,
+/// shared or exclusive, is alive. On an NTS build the lock is process-wide, so
+/// a guard on any thread counts.
+pub(crate) fn sapi_globals_borrowed() -> bool {
+    cfg_if::cfg_if! {
+        if #[cfg(php_zts)] {
+            lock::SAPI_GLOBALS_LOCK.with(|lock| lock.is_locked())
+        } else {
+            lock::SAPI_GLOBALS_LOCK.is_locked()
+        }
+    }
+}
+
+fn sapi_globals_borrowed_mut() -> bool {
     cfg_if::cfg_if! {
         if #[cfg(php_zts)] {
             lock::SAPI_GLOBALS_LOCK.with(|lock| lock.is_locked_exclusive())
@@ -153,7 +169,10 @@ pub(crate) fn sapi_globals_borrowed_mut() -> bool {
 unsafe extern "C" fn activate() -> c_int {
     // SAFETY: `sapi_activate` would call the previous handler the same way.
     let result = previous().map_or(ZEND_RESULT_CODE_SUCCESS, |previous| unsafe { previous() });
-    let Some(callback) = CALLBACK.read().clone() else {
+    // SAFETY: `CALLBACK` is null or points to a callback that `set_callback`
+    // leaked, so it lives for the rest of the process. The `Acquire` load
+    // pairs with the `Release` store of `set_callback`, which wrote it.
+    let Some(callback) = (unsafe { CALLBACK.load(Ordering::Acquire).as_ref() }) else {
         return result;
     };
     if sapi_globals_borrowed_mut() {
@@ -165,9 +184,8 @@ unsafe extern "C" fn activate() -> c_int {
     // strings that the SAPI keeps until the request ends.
     let info = unsafe { (*ext_php_rs_sapi_globals()).request_info };
     if let Err(CatchError::Bailout) = try_catch(AssertUnwindSafe(|| (callback.0)(&info))) {
-        drop(callback);
-        // SAFETY: `callback` is dropped above and the rest of this frame holds
-        // only `Copy` values, so the jump skips no destructor. The request startup of PHP and FrankenPHP calls
+        // SAFETY: this frame holds only `Copy` values, so the jump skips no
+        // destructor. The request startup of PHP and FrankenPHP calls
         // `sapi_activate` inside a `zend_try`. Without one, the engine ends
         // the process, as for any other bailout at this point.
         unsafe { bailout() }

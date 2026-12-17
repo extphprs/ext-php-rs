@@ -106,6 +106,26 @@ pub fn estrdup(string: impl Into<Vec<u8>>) -> *mut c_char {
     result
 }
 
+/// Copies `bytes` into a NUL-terminated string from the Zend allocator.
+///
+/// The Zend heap of the request frees the copy if a bailout skips the
+/// `efree`.
+#[cfg(feature = "sapi")]
+pub(crate) fn estrndup(bytes: &[u8]) -> *mut c_char {
+    let Ok(layout) = Layout::array::<u8>(bytes.len() + 1) else {
+        panic!("a string of {} bytes is too long for PHP", bytes.len());
+    };
+    let ptr = emalloc(layout);
+    // SAFETY: `emalloc` returns a block of `bytes.len() + 1` bytes or bails
+    // out, so `ptr` is valid for writes of that many bytes, and it does not
+    // overlap `bytes`, which Rust owns. `u8` has alignment 1.
+    unsafe {
+        ptr.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+        ptr.add(bytes.len()).write(0);
+    }
+    ptr.cast()
+}
+
 #[cfg(test)]
 #[cfg(feature = "embed")]
 mod test {

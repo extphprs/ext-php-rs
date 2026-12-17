@@ -1,3 +1,4 @@
+use crate::alloc::{efree, estrndup};
 use crate::builders::SapiBuilder;
 use crate::error::Result;
 use crate::ffi::{
@@ -5,12 +6,12 @@ use crate::ffi::{
 };
 use crate::sapi::SapiModule;
 use crate::sapi::context::{RequestInfo, ServerContext};
-use crate::sapi::server_vars::{ServerVarRegistrar, estrndup};
+use crate::sapi::server_vars::ServerVarRegistrar;
 use crate::types::Zval;
-use crate::zend::sapi_activate::sapi_globals_borrowed_mut;
+use crate::zend::sapi_activate::sapi_globals_borrowed;
 use crate::zend::{CatchError, bailout, try_catch};
 use std::any::TypeId;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::ptr::{self, NonNull};
@@ -189,6 +190,11 @@ impl SendHeadersResult {
 /// nothing. A callback must not run PHP code: the output of the engine is
 /// in an intermediate state while it runs.
 ///
+/// While a guard from `SapiGlobals::get` or `SapiGlobals::get_mut` is alive,
+/// the callbacks also give the fallback values, so `ub_write` drops the
+/// output. On an NTS build, the lock of these guards is process-wide: a guard
+/// on any thread has this effect.
+///
 /// # Examples
 ///
 /// ```rust,no_run
@@ -275,12 +281,15 @@ pub trait Sapi: Send + Sync + 'static {
     /// - this thread can run PHP requests: on a ZTS build, it has PHP thread
     ///   state, for example from a `PhpThreadGuard`;
     /// - no request runs on this thread when the function starts, and `f`
-    ///   shuts down each request that it starts.
+    ///   shuts down each request that it starts;
+    /// - no guard from `SapiGlobals::get` or `SapiGlobals::get_mut` that `f`
+    ///   takes is alive when `f` returns or bails out.
     ///
     /// # Panics
     ///
     /// If another `run_request` or a SAPI callback runs on this thread, or if
-    /// a Rust guard from `SapiGlobals::get_mut` is alive.
+    /// a guard from `SapiGlobals::get` or `SapiGlobals::get_mut` is alive. On
+    /// an NTS build, a guard on any thread counts.
     unsafe fn run_request<R>(ctx: &mut Self::Context, f: impl FnOnce() -> R) -> R
     where
         Self: Sized,
@@ -320,25 +329,43 @@ struct ActiveContext {
     sapi: TypeId,
     // Safety invariant: `ctx` comes from the `&mut S::Context` given to
     // `run_request_scope::<S>`, where `S` is the type of `sapi`, and that
-    // borrow lasts until the scope takes this value out of `REQUEST`.
+    // borrow lasts until the scope takes this value out of `State::request`.
     ctx: NonNull<c_void>,
+    proto_num: Option<c_int>,
+}
+
+/// The SAPI state of this thread.
+struct State {
+    request: Cell<Option<ActiveContext>>,
+    in_callback: Cell<bool>,
+    output: Cell<Vec<u8>>,
+    cookies: Cell<Option<CString>>,
+}
+
+impl State {
+    /// Runs the user code `f` as a callback, catching a bailout or a panic.
+    fn run_callback<R>(&self, f: impl FnOnce() -> R) -> Result<R, CatchError> {
+        let outer = self.in_callback.replace(true);
+        let result = try_catch(AssertUnwindSafe(f));
+        self.in_callback.set(outer);
+        result
+    }
 }
 
 thread_local! {
-    static REQUEST: Cell<Option<ActiveContext>> = const { Cell::new(None) };
-    static SCOPE_ACTIVE: Cell<bool> = const { Cell::new(false) };
-    static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
-    static PROTO_NUM: Cell<Option<c_int>> = const { Cell::new(None) };
-    static OUTPUT: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
-    static COOKIES: RefCell<Option<CString>> = const { RefCell::new(None) };
+    static STATE: State = const {
+        State {
+            request: Cell::new(None),
+            in_callback: Cell::new(false),
+            output: Cell::new(Vec::new()),
+            cookies: Cell::new(None),
+        }
+    };
 }
 
 static SERVER_CONTEXT_MARKER: u8 = 0;
 
-/// Returns `true` while a [`Sapi`] callback runs user code on this thread.
-pub(crate) fn in_sapi_callback() -> bool {
-    IN_CALLBACK.get()
-}
+const OUTPUT_BUFFER_KEPT: usize = 64 * 1024;
 
 fn optional_cstring(value: Option<String>) -> Option<CString> {
     value.and_then(|value| CString::new(value).ok())
@@ -357,13 +384,10 @@ fn optional_estrndup(value: Option<&str>) -> *mut c_char {
 /// See [`Sapi::run_request`].
 unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -> R) -> R {
     assert!(
-        !SCOPE_ACTIVE.get() && !in_sapi_callback(),
+        STATE.with(|state| state.request.get().is_none() && !state.in_callback.get()),
         "Sapi::run_request already runs on this thread"
     );
-    assert!(
-        !sapi_globals_borrowed_mut(),
-        "a SapiGlobals::get_mut guard is alive"
-    );
+    assert!(!sapi_globals_borrowed(), "a SapiGlobals guard is alive");
 
     let mut info = RequestInfo::default();
     ctx.init_request_info(&mut info);
@@ -398,24 +422,37 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
         (*globals).server_context = (&raw const SERVER_CONTEXT_MARKER).cast_mut().cast();
         previous
     };
-    PROTO_NUM.set((info.proto_num != 0).then(|| c_int::from(info.proto_num)));
-    REQUEST.set(Some(ActiveContext {
-        sapi: TypeId::of::<S>(),
-        ctx: NonNull::from(ctx).cast(),
-    }));
-    SCOPE_ACTIVE.set(true);
+    STATE.with(|state| {
+        state.request.set(Some(ActiveContext {
+            sapi: TypeId::of::<S>(),
+            ctx: NonNull::from(ctx).cast(),
+            proto_num: (info.proto_num != 0).then(|| c_int::from(info.proto_num)),
+        }));
+    });
 
     let result = try_catch(AssertUnwindSafe(f));
 
-    SCOPE_ACTIVE.set(false);
-    REQUEST.set(None);
-    PROTO_NUM.set(None);
-    // SAFETY: as above. The fields that pointed to the strings of this frame
-    // are nulled before the strings drop. `auth_user` and `auth_password`
-    // stay with the engine, which frees them at request shutdown.
+    STATE.with(|state| state.request.set(None));
+    // SAFETY: as above. No guard was alive before `f` (checked above), and by
+    // the contract of `run_request` none that `f` took is alive now, so no
+    // Rust reference to the globals exists. The fields that pointed to the strings of this frame
+    // are nulled before the strings drop. `auth_user` and `auth_password` are
+    // null if a request of `f` freed them at its shutdown. Otherwise they hold
+    // strings from the Zend allocator, which the engine only frees in
+    // `sapi_deactivate_module`, so this frees each one once and nulls it:
+    // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L488-L495
     unsafe {
         let globals = ext_php_rs_sapi_globals();
         let request_info = &raw mut (*globals).request_info;
+        for field in [
+            &raw mut (*request_info).auth_user,
+            &raw mut (*request_info).auth_password,
+        ] {
+            if !(*field).is_null() {
+                efree((*field).cast());
+                *field = ptr::null_mut();
+            }
+        }
         (*request_info).request_method = ptr::null();
         (*request_info).query_string = ptr::null_mut();
         (*request_info).request_uri = ptr::null_mut();
@@ -425,7 +462,7 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
         (*request_info).cookie_data = ptr::null_mut();
         (*globals).server_context = previous_server_context;
     }
-    COOKIES.with_borrow_mut(Option::take);
+    STATE.with(|state| state.cookies.take());
     drop((method, query, uri, path, content_type, info));
 
     match result {
@@ -444,45 +481,43 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
 ///
 /// Returns `fallback` without calling `f` when no [`Sapi::run_request`] of
 /// `S` runs on this thread, when a callback already holds the context
-/// (reentrancy), or when a Rust `&mut` guard to the SAPI globals is alive.
+/// (reentrancy), or when a Rust guard to the SAPI globals is alive.
 /// `f` also gives `fallback` when it panics. A bailout in `f` passes through
 /// after the context is back in its request.
 fn with_server_context<S: Sapi, R: Copy>(fallback: R, f: impl FnOnce(&mut S::Context) -> R) -> R {
-    if sapi_globals_borrowed_mut() {
+    if sapi_globals_borrowed() {
         return fallback;
     }
-    let Some(active) = REQUEST.take() else {
-        return fallback;
-    };
-    if active.sapi != TypeId::of::<S>() {
-        REQUEST.set(Some(active));
-        return fallback;
-    }
-
-    // SAFETY: by the invariant of `ActiveContext`, `active.ctx` is the
-    // `&mut S::Context` of the running scope of `S` (the type id matches), and
-    // that borrow is alive. `REQUEST` held the only copy of the pointer, and it
-    // is empty until this function puts the value back, so no other reference
-    // to the context is created while this one lives.
-    let ctx = unsafe { active.ctx.cast::<S::Context>().as_mut() };
-    let in_callback = IN_CALLBACK.replace(true);
-    let result = try_catch(AssertUnwindSafe(|| f(ctx)));
-    IN_CALLBACK.set(in_callback);
-    REQUEST.set(Some(active));
+    let result = STATE.with(|state| {
+        let active = state
+            .request
+            .get()
+            .filter(|active| active.sapi == TypeId::of::<S>())?;
+        state.request.set(None);
+        // SAFETY: by the invariant of `ActiveContext`, `active.ctx` is the
+        // `&mut S::Context` of the running scope of `S` (the type id
+        // matches), and that borrow is alive. `state.request` held the only
+        // copy of the pointer, and it is empty until the value goes back, so
+        // no other reference to the context is created while this one lives.
+        let ctx = unsafe { active.ctx.cast::<S::Context>().as_mut() };
+        let result = state.run_callback(|| f(ctx));
+        state.request.set(Some(active));
+        Some(result)
+    });
 
     match result {
-        Ok(value) => value,
+        Some(Ok(value)) => value,
         // SAFETY: `R` is `Copy` and every other value in this frame is `Copy`
         // or moved, so the jump skips no destructor. PHP calls SAPI callbacks
         // from engine code that runs inside the `zend_try` of the request.
-        Err(CatchError::Bailout) => unsafe { bailout() },
-        Err(_) => fallback,
+        Some(Err(CatchError::Bailout)) => unsafe { bailout() },
+        _ => fallback,
     }
 }
 
 extern "C" fn trampoline_activate() -> c_int {
-    if let Some(proto_num) = PROTO_NUM.get()
-        && !sapi_globals_borrowed_mut()
+    if let Some(proto_num) = STATE.with(|state| state.request.get()?.proto_num)
+        && !sapi_globals_borrowed()
     {
         // SAFETY: PHP calls `activate` from `sapi_activate` on this thread, so
         // the SAPI globals are live, and no Rust reference to them is alive
@@ -495,14 +530,14 @@ extern "C" fn trampoline_activate() -> c_int {
 }
 
 extern "C" fn trampoline_deactivate() -> c_int {
-    if sapi_globals_borrowed_mut() {
+    if sapi_globals_borrowed() {
         return ZEND_RESULT_CODE_SUCCESS;
     }
     // SAFETY: PHP calls `deactivate` from `sapi_deactivate_module` on this
     // thread, so the SAPI globals are live, and no Rust reference to them is
     // alive (checked above). The write goes through a place expression.
     unsafe { (*ext_php_rs_sapi_globals()).request_info.cookie_data = ptr::null_mut() };
-    COOKIES.with_borrow_mut(Option::take);
+    STATE.with(|state| state.cookies.take());
     ZEND_RESULT_CODE_SUCCESS
 }
 
@@ -511,22 +546,24 @@ extern "C" fn trampoline_ub_write<S: Sapi>(str: *const c_char, str_length: usize
         return 0;
     }
     with_server_context::<S, usize>(0, |ctx| {
-        let mut output = OUTPUT.take();
+        let output = STATE.with(|state| state.output.as_ptr());
+        // SAFETY: `output` points to the live buffer of this thread. Only this
+        // closure uses it, and only while it holds the context of the request,
+        // which a nested call cannot get, so no other reference to the buffer
+        // exists. The buffer stays in the thread-local, so a bailout out of
+        // `S::ub_write` skips no destructor.
+        let output = unsafe { &mut *output };
         output.clear();
-        // SAFETY: `from_raw_parts` needs a non-null pointer, aligned for `u8`,
-        // valid for reads of `str_length` initialized bytes in one object,
-        // which nothing writes while the slice lives. `str` is non-null
-        // (checked above) and `u8` has alignment 1. PHP passes `str_length`
-        // bytes of the string or buffer that it writes out, and does not
-        // change them before user code runs. The slice dies after the copy,
-        // before user code runs:
-        // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L228-L233
+        // SAFETY: `str` is non-null (checked above) and `u8` has alignment 1.
+        // PHP passes `str_length` initialized bytes of one object, at most
+        // `isize::MAX`, and does not change them before user code runs. The
+        // slice dies after the copy:
         // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
-        // One object is at most `isize::MAX` bytes.
-        output
-            .extend_from_slice(unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) });
-        let written = S::ub_write(ctx, &output);
-        OUTPUT.set(output);
+        let bytes = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
+        output.extend_from_slice(bytes);
+        let written = S::ub_write(ctx, output);
+        output.clear();
+        output.shrink_to(OUTPUT_BUFFER_KEPT);
         written
     })
 }
@@ -540,9 +577,7 @@ extern "C" fn trampoline_log_message<S: Sapi>(message: *const c_char, syslog_typ
     // and including the NUL terminator.
     let msg = unsafe { CStr::from_ptr(message) };
     let msg_str = msg.to_string_lossy();
-    let in_callback = IN_CALLBACK.replace(true);
-    let result = try_catch(AssertUnwindSafe(|| S::log_message(&msg_str, syslog_type)));
-    IN_CALLBACK.set(in_callback);
+    let result = STATE.with(|state| state.run_callback(|| S::log_message(&msg_str, syslog_type)));
     drop(msg_str);
 
     if let Err(CatchError::Bailout) = result {
@@ -564,14 +599,16 @@ extern "C" fn trampoline_send_headers<S: Sapi>(sapi_headers: *mut sapi_headers_s
     let Some(sapi_headers) = NonNull::new(sapi_headers) else {
         return fallback;
     };
-    // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
-    // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
-    // The pointer is non-null (checked above), aligned, and valid for the
-    // duration of this callback. `http_status_line` is null or a string that
-    // `sapi_header_op` allocated with `estrdup`. The snapshot copies the
-    // values, so no reference outlives the callback.
-    let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
-    with_server_context::<S, c_int>(fallback, |ctx| S::send_headers(ctx, &headers).into_c_int())
+    with_server_context::<S, c_int>(fallback, |ctx| {
+        // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
+        // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
+        // The pointer is non-null (checked above), aligned, and valid for the
+        // duration of this callback. `http_status_line` is null or a string that
+        // `sapi_header_op` allocated with `estrdup`. The snapshot copies the
+        // values, so no reference outlives the callback.
+        let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
+        S::send_headers(ctx, &headers).into_c_int()
+    })
 }
 
 extern "C" fn trampoline_send_header<S: Sapi>(
@@ -596,19 +633,15 @@ extern "C" fn trampoline_read_post<S: Sapi>(buffer: *mut c_char, length: usize) 
     if buffer.is_null() || length == 0 {
         return 0;
     }
-    // SAFETY: `write_bytes` needs `buffer` valid for writes of `length` bytes
-    // and aligned for `u8`. PHP passes `length` writable bytes of one object,
-    // which may be uninitialized (a stack array, the rest of the multipart
-    // buffer, a stream read buffer):
+    // SAFETY: `buffer` is non-null (checked above) and `u8` has alignment 1.
+    // PHP passes `length` writable bytes of one object, which may be
+    // uninitialized, and does not touch them during this call:
     // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L247-L249
     // https://github.com/php/php-src/blob/bd642b07292/main/rfc1867.c#L236-L238
     // https://github.com/php/php-src/blob/bd642b07292/ext/standard/php_fopen_wrapper.c#L81
-    // `u8` has alignment 1.
     unsafe { buffer.cast::<u8>().write_bytes(0, length) };
-    // SAFETY: `from_raw_parts_mut` also needs the bytes initialized, at most
-    // `isize::MAX` of them, and no other access while the slice lives. The
-    // write above initialized all `length` bytes, one object is at most
-    // `isize::MAX` bytes, and PHP does not touch the buffer during the call.
+    // SAFETY: as above, and the write initialized the `length` bytes, which
+    // one object holds, so they are at most `isize::MAX`.
     let buf = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
     with_server_context::<S, usize>(0, |ctx| ctx.read_post(buf).min(length))
 }
@@ -619,7 +652,7 @@ extern "C" fn trampoline_read_cookies<S: Sapi>() -> *mut c_char {
             return ptr::null_mut();
         };
         let ptr = cookies.as_ptr().cast_mut();
-        COOKIES.with_borrow_mut(|cell| cell.replace(cookies));
+        STATE.with(|state| state.cookies.set(Some(cookies)));
         ptr
     })
 }
@@ -644,8 +677,6 @@ extern "C" fn trampoline_register_server_variables<S: Sapi>(vars: *mut Zval) {
 mod tests {
     use super::*;
     use crate::embed::Embed;
-    use crate::sapi::RequestInfo;
-    use std::panic::AssertUnwindSafe;
 
     struct PanicContext;
 
@@ -906,14 +937,20 @@ mod tests {
         fn log_message(_message: &str, _syslog_type: i32) {}
     }
 
-    fn run_with_context<R: Default>(ctx: &mut RecordingContext, f: impl FnOnce() -> R) -> R {
+    fn run_with_context<S: Sapi<Context = RecordingContext>, R: Default>(
+        ctx: &mut RecordingContext,
+        f: impl FnOnce() -> R,
+    ) -> R {
         Embed::run(AssertUnwindSafe(|| {
-            REQUEST.set(Some(ActiveContext {
-                sapi: TypeId::of::<RecordingSapi>(),
-                ctx: NonNull::from(&mut *ctx).cast(),
-            }));
+            STATE.with(|state| {
+                state.request.set(Some(ActiveContext {
+                    sapi: TypeId::of::<S>(),
+                    ctx: NonNull::from(&mut *ctx).cast(),
+                    proto_num: None,
+                }));
+            });
             let result = f();
-            REQUEST.set(None);
+            STATE.with(|state| state.request.set(None));
             result
         }))
     }
@@ -923,7 +960,7 @@ mod tests {
         let mut ctx = RecordingContext::default();
         let mut buffer = [0xAA_u8; 16];
 
-        run_with_context(&mut ctx, || {
+        run_with_context::<RecordingSapi, _>(&mut ctx, || {
             trampoline_read_post::<RecordingSapi>(buffer.as_mut_ptr().cast(), buffer.len())
         });
 
@@ -935,7 +972,7 @@ mod tests {
         let mut ctx = RecordingContext::default();
         let mut buffer = [0_u8; 16];
 
-        let read = run_with_context(&mut ctx, || {
+        let read = run_with_context::<RecordingSapi, _>(&mut ctx, || {
             trampoline_read_post::<RecordingSapi>(buffer.as_mut_ptr().cast(), buffer.len())
         });
 
@@ -946,7 +983,7 @@ mod tests {
     fn nested_ub_write_does_not_reach_the_borrowed_context() {
         let mut ctx = RecordingContext::default();
 
-        let written = run_with_context(&mut ctx, || {
+        let written = run_with_context::<RecordingSapi, _>(&mut ctx, || {
             trampoline_ub_write::<RecordingSapi>(c"out".as_ptr(), 3)
         });
 
@@ -955,18 +992,63 @@ mod tests {
         assert_eq!(ctx.nested_write, Some(0));
     }
 
+    struct BailingSapi;
+
+    impl Sapi for BailingSapi {
+        type Context = RecordingContext;
+
+        fn name() -> &'static str {
+            "bailing-sapi"
+        }
+
+        fn pretty_name() -> &'static str {
+            "Bailing SAPI"
+        }
+
+        fn ub_write(ctx: &mut Self::Context, buf: &[u8]) -> usize {
+            ctx.writes += 1;
+            if ctx.writes == 1 {
+                // SAFETY: `trampoline_ub_write` calls this inside a
+                // `zend_try`, and this frame owns no value with a destructor.
+                unsafe { bailout() };
+            }
+            buf.len()
+        }
+
+        fn log_message(_message: &str, _syslog_type: i32) {}
+    }
+
+    #[test]
+    fn ub_write_keeps_its_buffer_across_a_bailout() {
+        let mut ctx = RecordingContext::default();
+
+        let (bailed_out, capacity, written) = run_with_context::<BailingSapi, _>(&mut ctx, || {
+            let bailed_out =
+                try_catch(|| trampoline_ub_write::<BailingSapi>(c"out".as_ptr(), 3)).is_err();
+            let output = STATE.with(|state| state.output.take());
+            let capacity = output.capacity();
+            STATE.with(|state| state.output.set(output));
+            let written = trampoline_ub_write::<BailingSapi>(c"out".as_ptr(), 3);
+            (bailed_out, capacity, written)
+        });
+
+        assert!(bailed_out);
+        assert!(capacity >= 3);
+        assert_eq!(written, 3);
+    }
+
     #[test]
     fn read_cookies_returns_the_context_cookies() {
         let mut ctx = RecordingContext::default();
 
-        let (first, second) = run_with_context(&mut ctx, || {
+        let (first, second) = run_with_context::<RecordingSapi, _>(&mut ctx, || {
             let first = trampoline_read_cookies::<RecordingSapi>();
             // SAFETY: the string stays alive until the next call on this
             // thread.
-            let first = unsafe { std::ffi::CStr::from_ptr(first) }.to_owned();
+            let first = unsafe { CStr::from_ptr(first) }.to_owned();
             let second = trampoline_read_cookies::<RecordingSapi>();
             // SAFETY: as above.
-            let second = unsafe { std::ffi::CStr::from_ptr(second) }.to_owned();
+            let second = unsafe { CStr::from_ptr(second) }.to_owned();
             (Some(first), Some(second))
         });
 
