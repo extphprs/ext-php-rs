@@ -1,5 +1,6 @@
 use super::array::Iter as ZendHashTableIter;
 use super::iterator::Iter as ZendIteratorIter;
+use crate::boxed::ZBox;
 use crate::convert::FromZvalMut;
 use crate::flags::DataType;
 use crate::types::{ZendHashTable, ZendIterator, Zval};
@@ -24,7 +25,7 @@ pub enum Iterable<'a> {
     /// Iterable is an Array
     Array(&'a ZendHashTable),
     /// Iterable is a Traversable
-    Traversable(&'a mut ZendIterator),
+    Traversable(ZBox<ZendIterator>),
 }
 
 impl Iterable<'_> {

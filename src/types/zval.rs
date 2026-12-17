@@ -408,7 +408,7 @@ impl Zval {
 
     /// Returns an iterator over the zval if it is traversable.
     #[must_use]
-    pub fn traversable(&mut self) -> Option<&mut ZendIterator> {
+    pub fn traversable(&mut self) -> Option<ZBox<ZendIterator>> {
         if self.is_traversable() {
             let ce = self.object()?.get_class_entry();
             ce.get_iterator(self, false)

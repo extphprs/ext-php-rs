@@ -1,4 +1,8 @@
-use ext_php_rs::{prelude::*, types::Iterable};
+use ext_php_rs::{
+    boxed::ZBox,
+    prelude::*,
+    types::{Iterable, ZendIterator},
+};
 
 #[php_function]
 pub fn iterable_count(mut iterable: Iterable) -> usize {
@@ -37,11 +41,17 @@ pub fn iterable_values_to_string(mut iterable: Iterable) -> String {
     .join(",")
 }
 
+#[php_function]
+pub fn traversable_count(mut iterator: ZBox<ZendIterator>) -> usize {
+    iterator.iter().map_or(0, Iterator::count)
+}
+
 pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     builder
         .function(wrap_function!(iterable_count))
         .function(wrap_function!(iterable_keys_to_string))
         .function(wrap_function!(iterable_values_to_string))
+        .function(wrap_function!(traversable_count))
 }
 
 #[cfg(test)]

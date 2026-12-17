@@ -4,7 +4,10 @@
 
 | `T` parameter | `&T` parameter | `T` Return type | `&T` Return type | PHP representation |
 |---------------| -------------- |-----------------| ---------------- | ------------------ |
-| No            | Yes            | No              | No               | `ZendIterator`    |
+| No            | No             | No              | No               | `ZendIterator`    |
+
+Take the parameter as a `ZBox<ZendIterator>`. The engine creates a new iterator for
+each call, and the `ZBox` releases it when the function returns.
 
 Converting from a zval to a `ZendIterator` is valid when there is an associated iterator to
 the variable. This means that any value, at the exception of an `array`, that can be used in
@@ -23,9 +26,9 @@ next `move_forward`; this is the same copy `foreach` performs.
 # #![cfg_attr(windows, feature(abi_vectorcall))]
 # extern crate ext_php_rs;
 # use ext_php_rs::prelude::*;
-# use ext_php_rs::types::ZendIterator;
+# use ext_php_rs::{boxed::ZBox, types::ZendIterator};
 #[php_function]
-pub fn test_iterator(iterator: &mut ZendIterator) {
+pub fn test_iterator(mut iterator: ZBox<ZendIterator>) {
     for (k, v) in iterator.iter().expect("cannot rewind iterator") {
         // Note that the key can be anything, even an object
         // when iterating over Traversables!

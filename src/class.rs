@@ -214,9 +214,27 @@ impl<T> From<T> for ConstructorResult<T> {
 }
 
 /// Owns the `zend_internal_arg_info` tables of a class's methods.
-struct ArgInfoTables(
-    #[expect(dead_code, reason = "held for the engine, never read back")] OwnedArgInfo,
-);
+struct ArgInfoTables(OwnedArgInfo);
+
+impl Drop for ArgInfoTables {
+    fn drop(&mut self) {
+        for arg in self.0.iter().flat_map(|table| table.iter().skip(1)) {
+            // SAFETY: `FunctionBuilder::build` puts the return info at index 0,
+            // whose `name` holds the required argument count, and fills every
+            // other entry with `Arg::as_arg_info`. That sets `name` and a
+            // non-null `default_value` from `CString::into_raw`, and nothing
+            // else frees them. `set_arg_info` drops the tables only when a new
+            // MINIT registers the class again, after the module that used them
+            // shut down and the engine freed the class and its functions.
+            unsafe {
+                drop(std::ffi::CString::from_raw(arg.name.cast_mut()));
+                if !arg.default_value.is_null() {
+                    drop(std::ffi::CString::from_raw(arg.default_value.cast_mut()));
+                }
+            }
+        }
+    }
+}
 
 // SAFETY: the tables are filled once during MINIT, before PHP spawns any request
 // thread, and are never read back through this handle. The engine only ever

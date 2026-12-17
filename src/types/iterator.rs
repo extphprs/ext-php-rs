@@ -1,5 +1,6 @@
+use crate::boxed::{ZBox, ZBoxable};
 use crate::convert::FromZvalMut;
-use crate::ffi::{ZEND_RESULT_CODE_SUCCESS, zend_object_iterator};
+use crate::ffi::{ZEND_RESULT_CODE_SUCCESS, zend_object_iterator, zend_objects_store_del};
 use crate::flags::DataType;
 use crate::types::{ZendLong, Zval};
 use crate::zend::ExecutorGlobals;
@@ -10,6 +11,10 @@ use std::fmt::{Debug, Formatter};
 /// In PHP, iterators are represented as `zend_object_iterator`. This allows
 /// user to iterate over objects implementing Traversable interface using
 /// foreach.
+///
+/// The engine allocates each iterator and hands ownership to the caller, so
+/// ext-php-rs returns it as a [`ZBox<ZendIterator>`] that releases it on drop.
+/// The iterator holds its own reference to the object it iterates.
 ///
 /// Use [`Iterable`] to iterate over both iterators and arrays.
 ///
@@ -149,6 +154,23 @@ impl<'a> IntoIterator for &'a mut ZendIterator {
     }
 }
 
+// SAFETY: `free` is `zend_iterator_dtor`
+// (https://github.com/php/php-src/blob/d7edfa9140f0b370262e0b5e115e02ffb5a079de/Zend/zend_iterators.c#L89-L96,
+// unchanged from PHP 8.1 to 8.6). A `ZBox<ZendIterator>` only comes from a
+// `get_iterator` handler, which returns an iterator the caller owns one
+// reference to.
+unsafe impl ZBoxable for ZendIterator {
+    fn free(&mut self) {
+        self.std.gc.refcount -= 1;
+        if self.std.gc.refcount == 0 {
+            // SAFETY: the last reference is gone, and `std` is the object
+            // header the engine registered in the object store for this
+            // iterator (`zend_iterator_init`).
+            unsafe { zend_objects_store_del(&raw mut self.std) };
+        }
+    }
+}
+
 impl Debug for ZendIterator {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ZendIterator").finish()
@@ -201,7 +223,7 @@ impl Iterator for Iter<'_> {
     }
 }
 
-impl<'a> FromZvalMut<'a> for &'a mut ZendIterator {
+impl<'a> FromZvalMut<'a> for ZBox<ZendIterator> {
     const TYPE: DataType = DataType::object("Traversable");
 
     fn from_zval_mut(zval: &'a mut Zval) -> Option<Self> {
@@ -230,7 +252,7 @@ mod tests {
 
             assert!(zval.is_traversable());
 
-            let iterator = zval.traversable().unwrap();
+            let mut iterator = zval.traversable().unwrap();
 
             assert!(iterator.valid());
 
@@ -268,6 +290,21 @@ mod tests {
     }
 
     #[test]
+    fn test_traversable_releases_iterator() {
+        let refcounts = Embed::run(|| {
+            Embed::run_script("src/types/iterator.test.php").ok()?;
+            let mut zval = Embed::eval("$generator;").ok()?;
+            let before = zval.object()?.gc.refcount;
+            let iterator = zval.traversable()?;
+            drop(iterator);
+            Some((before, zval.object()?.gc.refcount))
+        });
+
+        let (before, after) = refcounts.unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[test]
     fn test_iterator() {
         Embed::run(|| {
             let result = Embed::run_script("src/types/iterator.test.php");
@@ -282,7 +319,7 @@ mod tests {
 
             assert!(zval.is_traversable());
 
-            let iterator = zval.traversable().unwrap();
+            let mut iterator = zval.traversable().unwrap();
 
             assert!(iterator.valid());
 

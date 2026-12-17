@@ -93,8 +93,11 @@ fn header_op(op: sapi_header_op_enum, arg: *mut c_void) -> Result<()> {
     // `sapi_deactivate_module`, so the header list is live. No guard is alive,
     // so no Rust reference sees the engine change the SAPI globals. `arg` is
     // what `op` reads: a `sapi_header_line` that the engine copies, a status
-    // code or nothing. The engine frees its copy before it emits a warning, and
-    // this frame owns nothing to drop, so a bailout from an error handler
+    // code or nothing. When the headers are sent and the SAPI leaves
+    // `SG(request_info).no_headers` false, the engine warns before it copies
+    // anything. Otherwise it frees its copy before each later warning
+    // (https://github.com/php/php-src/blob/d7edfa9140f0b370262e0b5e115e02ffb5a079de/main/SAPI.c#L618-L629).
+    // This frame owns nothing to drop, so a bailout from an error handler
     // leaks nothing.
     if unsafe { sapi_header_op(op, arg) } == ZEND_RESULT_CODE_SUCCESS {
         Ok(())
