@@ -180,8 +180,12 @@ jobs:
         env:
           EXT_PHP_RS_TEST: ""
         run: cargo build --release --features closure,anyhow,runtime,observer --workspace
-      - name: Check the sapi feature
+      - name: Lint the sapi feature
+        if: matrix.rust == 'stable'
         run: cargo clippy --release --lib --features sapi -- -W clippy::pedantic -D warnings
+      - name: Check the sapi feature
+        if: matrix.rust != 'stable'
+        run: cargo check --release --lib --features sapi
       # Test
       - name: Test inline examples
         run: cargo test --release --workspace --features closure,anyhow,runtime,observer --no-fail-fast
