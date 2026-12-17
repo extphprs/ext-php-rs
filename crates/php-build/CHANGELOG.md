@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.3](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-build-v0.2.2...ext-php-rs-build-v0.2.3) - 2026-12-16
+
+### Added
+- *(php-build)* Build PHP as a static library to embed it in a binary ([#887](https://github.com/extphprs/ext-php-rs/pull/887)) (by @joelwurtz) [[#887](https://github.com/extphprs/ext-php-rs/issues/887)] 
+- *(sapi)* Let a binary embed PHP without the embed SAPI ([#893](https://github.com/extphprs/ext-php-rs/pull/893)) (by @joelwurtz) [[#893](https://github.com/extphprs/ext-php-rs/issues/893)] 
+
+### Fixed
+- *(build)* Link the `libphp` of a PHP outside the system library directories ([#892](https://github.com/extphprs/ext-php-rs/pull/892)) (by @joelwurtz) [[#892](https://github.com/extphprs/ext-php-rs/issues/892)] 
+- *(php-build)* Rerun the binary build script when `php-config` changes ([#888](https://github.com/extphprs/ext-php-rs/pull/888)) (by @ptondereau) [[#888](https://github.com/extphprs/ext-php-rs/issues/888)] 
 ## [0.2.2](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-build-v0.2.1...ext-php-rs-build-v0.2.2) - 2026-12-05
 
 ### Added
