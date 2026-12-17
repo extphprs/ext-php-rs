@@ -8,6 +8,28 @@
 
 const int ext_php_rs_worker_execution_active = EXT_PHP_RS_WORKER_EXECUTION_ACTIVE;
 
+/* Modules whose request state the light cycle must reset, as FrankenPHP does:
+ * sapi_activate() drops the raw input arrays of ext/filter without freeing
+ * them, and ext/session keeps the session of the previous request.
+ * https://github.com/php/frankenphp/blob/8a98937b788/frankenphp.c#L87-L101 */
+static const char *const ext_php_rs_worker_modules[] = {"filter", "session"};
+
+static void ext_php_rs_worker_reset_modules(bool startup) {
+  for (size_t i = 0; i < sizeof(ext_php_rs_worker_modules) / sizeof(ext_php_rs_worker_modules[0]);
+       i++) {
+    const char *name = ext_php_rs_worker_modules[i];
+    zend_module_entry *module = zend_hash_str_find_ptr(&module_registry, name, strlen(name));
+    if (!module) {
+      continue;
+    }
+    if (startup && module->request_startup_func) {
+      module->request_startup_func(module->type, module->module_number);
+    } else if (!startup && module->request_shutdown_func) {
+      module->request_shutdown_func(module->type, module->module_number);
+    }
+  }
+}
+
 static bool ext_php_rs_worker_needs_restart(void) {
 #ifdef ZEND_HAS_OOM
   if (ZEND_HAS_OOM()) {
@@ -47,6 +69,9 @@ int ext_php_rs_worker_request_shutdown(void) {
     } zend_end_try();
     zend_try {
       zend_unset_timeout();
+    } zend_end_try();
+    zend_try {
+      ext_php_rs_worker_reset_modules(false);
     } zend_end_try();
     zend_try {
       php_output_deactivate();
@@ -93,6 +118,7 @@ static void ext_php_rs_worker_activate(void) {
       auto_global->armed = auto_global->auto_global_callback(auto_global->name);
     }
   } ZEND_HASH_FOREACH_END();
+  ext_php_rs_worker_reset_modules(true);
 }
 
 int ext_php_rs_worker_request_startup(void) {
