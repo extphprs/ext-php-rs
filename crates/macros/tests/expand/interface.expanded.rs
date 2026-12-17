@@ -443,9 +443,12 @@ const _: () = {
     unsafe extern "C" fn __ctor() {
         unsafe { ::inventory::ErasedNode::submit(__INVENTORY.value, &__INVENTORY) }
     }
-    #[used]
-    #[link_section = ".init_array"]
-    static __CTOR: unsafe extern "C" fn() = __ctor;
+    #[allow(unexpected_cfgs)]
+    const _: () = {
+        #[used]
+        #[link_section = ".init_array"]
+        static __CTOR: unsafe extern "C" fn() = __ctor;
+    };
 };
 impl ::ext_php_rs::internal::class::InterfaceMethodsProvider<MyImpl>
 for ::ext_php_rs::internal::class::PhpClassImplCollector<MyImpl> {
