@@ -5,7 +5,8 @@ use crate::ffi::{
 };
 use crate::sapi::SapiModule;
 use crate::sapi::context::{RequestInfo, ServerContext};
-use crate::sapi::server_vars::{ServerVarRegistrar, estrndup};
+use crate::alloc::estrndup;
+use crate::sapi::server_vars::ServerVarRegistrar;
 use crate::types::Zval;
 use crate::zend::sapi_activate::sapi_globals_borrowed_mut;
 use crate::zend::{CatchError, bailout, try_catch};

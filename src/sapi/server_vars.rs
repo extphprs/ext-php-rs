@@ -1,28 +1,7 @@
-use crate::alloc::{efree, emalloc};
+use crate::alloc::{efree, estrndup};
 use crate::ffi::{PARSE_SERVER, php_register_variable_safe};
 use crate::types::Zval;
 use crate::zend::SapiModule;
-use std::alloc::Layout;
-use std::ffi::c_char;
-
-/// Copies `bytes` into a NUL-terminated string from the Zend allocator.
-///
-/// The Zend heap of the request frees the copy if a bailout skips the
-/// `efree`.
-pub(super) fn estrndup(bytes: &[u8]) -> *mut c_char {
-    let Ok(layout) = Layout::array::<u8>(bytes.len() + 1) else {
-        panic!("a string of {} bytes is too long for PHP", bytes.len());
-    };
-    let ptr = emalloc(layout);
-    // SAFETY: `emalloc` returns a block of `bytes.len() + 1` bytes or bails
-    // out, so `ptr` is valid for writes of that many bytes, and it does not
-    // overlap `bytes`, which Rust owns. `u8` has alignment 1.
-    unsafe {
-        ptr.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
-        ptr.add(bytes.len()).write(0);
-    }
-    ptr.cast()
-}
 
 /// Safe wrapper around PHP's `php_register_variable_safe()` for populating
 /// `$_SERVER` and other `track_vars` arrays.
