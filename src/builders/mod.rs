@@ -16,7 +16,7 @@ pub use class::{ClassBuilder, ClassProperty};
 pub use enum_builder::EnumBuilder;
 pub use function::{FunctionBuilder, FunctionHandler};
 #[cfg(all(php82, feature = "sapi"))]
-pub use ini::IniBuilder;
+pub use ini::{IniBuilder, IniBuilderError};
 pub use module::{ModuleBuilder, ModuleStartup};
 #[cfg(feature = "sapi")]
 pub use sapi::SapiBuilder;
