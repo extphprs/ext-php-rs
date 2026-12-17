@@ -2,6 +2,7 @@ use crate::alloc::{efree, estrndup};
 use crate::ffi::{PARSE_SERVER, php_register_variable_safe};
 use crate::types::Zval;
 use crate::zend::SapiModule;
+use std::ffi::{c_char, c_int, c_uint};
 
 /// Safe wrapper around PHP's `php_register_variable_safe()` for populating
 /// `$_SERVER` and other `track_vars` arrays.
@@ -19,6 +20,9 @@ use crate::zend::SapiModule;
 /// ```
 pub struct ServerVarRegistrar {
     track_vars: *mut Zval,
+    input_filter: Option<
+        unsafe extern "C" fn(c_int, *const c_char, *mut *mut c_char, usize, *mut usize) -> c_uint,
+    >,
 }
 
 impl ServerVarRegistrar {
@@ -33,7 +37,10 @@ impl ServerVarRegistrar {
     /// free or reuse it.
     #[must_use]
     pub unsafe fn from_raw(track_vars: *mut Zval) -> Self {
-        Self { track_vars }
+        Self {
+            track_vars,
+            input_filter: SapiModule::get().input_filter,
+        }
     }
 
     /// Registers a server variable with a string value.
@@ -51,8 +58,7 @@ impl ServerVarRegistrar {
         let c_name = estrndup(name.as_bytes());
         let mut c_value = estrndup(value.as_bytes());
         let mut new_len = value.len();
-        let input_filter = SapiModule::get().input_filter;
-        let accepted = input_filter.is_none_or(|input_filter| {
+        let accepted = self.input_filter.is_none_or(|input_filter| {
             // SAFETY: `input_filter` has the contract of
             // `sapi_module.input_filter`: `c_name` is a NUL-terminated string,
             // `c_value` points to `value.len()` bytes and a NUL from `emalloc`,
