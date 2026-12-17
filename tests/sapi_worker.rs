@@ -178,7 +178,9 @@ fn eval_long(code: &str) -> Option<i64> {
 #[test]
 fn thread_guard_on_the_startup_thread_keeps_its_state() {
     let value = with_php(|| {
-        drop(PhpThreadGuard::new());
+        // SAFETY: `php_module_startup` returned on this thread, and the guard
+        // drops before `php_module_shutdown`.
+        drop(unsafe { PhpThreadGuard::new() });
         eval_long("1 + 2")
     });
 
@@ -190,8 +192,11 @@ fn thread_guard_on_the_startup_thread_keeps_its_state() {
 fn thread_guard_inside_a_guard_keeps_the_thread_state() {
     let kept = with_php(|| {
         std::thread::spawn(|| {
-            let _outer = PhpThreadGuard::new();
-            drop(PhpThreadGuard::new());
+            // SAFETY: `php_module_startup` returned before the spawn, and the
+            // thread ends before `php_module_shutdown`.
+            let _outer = unsafe { PhpThreadGuard::new() };
+            // SAFETY: as above.
+            drop(unsafe { PhpThreadGuard::new() });
             // SAFETY: reads the TLS slot of this thread.
             !unsafe { ext_php_rs::ffi::tsrm_get_ls_cache() }.is_null()
         })
@@ -200,6 +205,40 @@ fn thread_guard_inside_a_guard_keeps_the_thread_state() {
     });
 
     assert!(kept);
+}
+
+#[cfg(php_zts)]
+#[test]
+fn thread_state_is_not_freed_after_the_shutdown_of_another_thread() {
+    use ext_php_rs::sapi::{ext_php_rs_sapi_per_thread_init, ext_php_rs_sapi_per_thread_shutdown};
+    use std::sync::mpsc;
+
+    let (shut_down, wait_shut_down) = mpsc::channel::<()>();
+    let (freed, wait_freed) = mpsc::channel::<()>();
+    let (owns, returned) = run_php(
+        None,
+        || {
+            let (owns, wait_owns) = mpsc::channel();
+            std::thread::spawn(move || {
+                // SAFETY: `php_module_startup` returned before the spawn.
+                owns.send(unsafe { ext_php_rs_sapi_per_thread_init() })
+                    .unwrap();
+                wait_shut_down.recv().unwrap();
+                // SAFETY: `ext_php_rs_sapi_shutdown` returned on the test
+                // thread before the message, and this thread made its state.
+                unsafe { ext_php_rs_sapi_per_thread_shutdown() };
+                freed.send(()).unwrap();
+            });
+            wait_owns.recv().unwrap()
+        },
+        || {
+            shut_down.send(()).unwrap();
+            wait_freed.recv_timeout(Duration::from_secs(10)).is_ok()
+        },
+    );
+
+    assert!(owns);
+    assert!(returned);
 }
 
 #[test]

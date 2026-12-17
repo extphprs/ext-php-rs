@@ -406,7 +406,9 @@ fn test_php_thread_guard_drop() {
     }
 
     let handle = thread::spawn(|| {
-        let _thread_guard = PhpThreadGuard::new();
+        // SAFETY: `php_module_startup` returned before the spawn, and the
+        // thread ends before `php_module_shutdown`.
+        let _thread_guard = unsafe { PhpThreadGuard::new() };
 
         let result = unsafe { php_request_startup() };
         assert_eq!(result, ZEND_RESULT_CODE_SUCCESS);
@@ -762,7 +764,9 @@ fn test_full_sapi_worker_flow() {
     }
 
     let handle = thread::spawn(move || {
-        let _thread_guard = PhpThreadGuard::new();
+        // SAFETY: `php_module_startup` returned before the spawn, and the
+        // thread ends before `php_module_shutdown`.
+        let _thread_guard = unsafe { PhpThreadGuard::new() };
 
         let mut ctx = TestContext::new();
 
@@ -842,7 +846,9 @@ fn test_sapi_trait_captures_headers() {
     }
 
     let handle = thread::spawn(move || {
-        let _thread_guard = PhpThreadGuard::new();
+        // SAFETY: `php_module_startup` returned before the spawn, and the
+        // thread ends before `php_module_shutdown`.
+        let _thread_guard = unsafe { PhpThreadGuard::new() };
 
         let mut ctx = TestContext::new();
 

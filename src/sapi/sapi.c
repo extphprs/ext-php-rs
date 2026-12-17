@@ -49,6 +49,10 @@ zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *na
   return SUCCESS;
 }
 
+#ifdef ZTS
+static bool ext_php_rs_tsrm_shut_down = false;
+#endif
+
 void ext_php_rs_sapi_startup() {
   #if defined(SIGPIPE) && defined(SIG_IGN)
     signal(SIGPIPE, SIG_IGN);
@@ -56,6 +60,7 @@ void ext_php_rs_sapi_startup() {
 
   #ifdef ZTS
     php_tsrm_startup();
+    ext_php_rs_tsrm_shut_down = false;
     #ifdef PHP_WIN32
       ZEND_TSRMLS_CACHE_UPDATE();
     #endif
@@ -66,6 +71,7 @@ void ext_php_rs_sapi_startup() {
 
 SAPI_API void ext_php_rs_sapi_shutdown() {
   #ifdef ZTS
+    ext_php_rs_tsrm_shut_down = true;
     tsrm_shutdown();
   #endif
 }
@@ -87,7 +93,7 @@ SAPI_API bool ext_php_rs_sapi_per_thread_init() {
 
 SAPI_API void ext_php_rs_sapi_per_thread_shutdown() {
   #ifdef ZTS
-    if (!tsrm_is_shutdown()) {
+    if (!ext_php_rs_tsrm_shut_down) {
       ts_free_thread();
     }
   #endif

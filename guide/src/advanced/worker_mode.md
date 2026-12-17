@@ -92,15 +92,18 @@ own thread-local storage. Use `PhpThreadGuard` to manage this automatically:
 use ext_php_rs::sapi::PhpThreadGuard;
 
 std::thread::spawn(|| {
-    let _guard = PhpThreadGuard::new();
+    // SAFETY: `php_module_startup()` returned before the spawn, and the
+    // thread ends before `php_module_shutdown()`.
+    let _guard = unsafe { PhpThreadGuard::new() };
     // This thread can now run PHP requests.
     // TLS is cleaned up when _guard is dropped.
 });
 ```
 
-Drop the guard before `php_module_shutdown()`. The guard stays on the thread
-that made it: it is not `Send`. On the main thread, or on a thread that already
-has PHP state, the guard does nothing.
+`PhpThreadGuard::new()` is `unsafe`. Make the guard after
+`php_module_startup()` returns. Drop the guard before `php_module_shutdown()`
+starts. The guard stays on the thread that made it: it is not `Send`. On the
+main thread, or on a thread that already has PHP state, the guard does nothing.
 
 ## Combining with the Sapi trait
 
