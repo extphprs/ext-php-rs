@@ -23,6 +23,8 @@ use ext_php_rs::sapi::{
     worker_reset_superglobals,
 };
 use ext_php_rs::types::ZendStr;
+#[cfg(php_zts)]
+use ext_php_rs::zend::try_catch;
 use ext_php_rs::zend::try_catch_first;
 #[cfg(feature = "observer")]
 use ext_php_rs::{
@@ -36,8 +38,6 @@ use std::sync::{Mutex, PoisonError};
 use ext_php_rs::sapi::{
     PhpThreadGuard, ext_php_rs_sapi_per_thread_init, ext_php_rs_sapi_per_thread_shutdown,
 };
-#[cfg(php_zts)]
-use std::ffi::c_void;
 #[cfg(php_zts)]
 use std::sync::Arc;
 #[cfg(php_zts)]
@@ -317,7 +317,6 @@ struct TestContext {
     output: Vec<u8>,
     headers: Vec<(String, String)>,
     response_code: i32,
-    finished: bool,
 }
 
 #[cfg(php_zts)]
@@ -327,7 +326,6 @@ impl TestContext {
             output: Vec::new(),
             headers: Vec::new(),
             response_code: 0,
-            finished: false,
         }
     }
 }
@@ -344,18 +342,6 @@ impl ServerContext for TestContext {
 
     fn read_cookies(&self) -> Option<&str> {
         None
-    }
-
-    fn finish_request(&mut self) -> bool {
-        if self.finished {
-            return false;
-        }
-        self.finished = true;
-        true
-    }
-
-    fn is_request_finished(&self) -> bool {
-        self.finished
     }
 }
 
@@ -777,18 +763,9 @@ fn test_full_sapi_worker_flow() {
         let _thread_guard = PhpThreadGuard::new();
 
         let mut ctx = TestContext::new();
-        let ctx_ptr: *mut c_void = (&raw mut ctx).cast::<c_void>();
-
-        unsafe {
-            let globals = &mut *ext_php_rs::ffi::ext_php_rs_sapi_globals();
-            globals.server_context = ctx_ptr;
-        }
-
-        let result = unsafe { php_request_startup() };
-        assert_eq!(result, ZEND_RESULT_CODE_SUCCESS);
 
         let greet = |name: &str| {
-            try_catch_first(|| {
+            try_catch(|| {
                 Embed::eval(&format!("hello_world('{name}');"))
                     .ok()
                     .and_then(|z| z.string())
@@ -797,24 +774,24 @@ fn test_full_sapi_worker_flow() {
             .flatten()
         };
 
-        let first = greet("req1");
-
-        worker_request_shutdown();
-        worker_request_startup().expect("worker startup failed");
-        worker_reset_superglobals();
-
-        let second = greet("req2");
-
+        // SAFETY: the module of `TestSapi` runs between `php_module_startup`
+        // and `php_module_shutdown`, the thread guard gives this thread PHP
+        // state, no request runs here yet, and the closure shuts its request
+        // down.
         unsafe {
-            let globals = &mut *ext_php_rs::ffi::ext_php_rs_sapi_globals();
-            globals.server_context = std::ptr::null_mut();
-        }
+            TestSapi::run_request(&mut ctx, || {
+                let started = php_request_startup() == ZEND_RESULT_CODE_SUCCESS;
+                let first = greet("req1");
 
-        unsafe {
-            php_request_shutdown(std::ptr::null_mut());
-        }
+                worker_request_shutdown();
+                worker_request_startup().expect("worker startup failed");
+                worker_reset_superglobals();
 
-        (first, second)
+                let second = greet("req2");
+                php_request_shutdown(std::ptr::null_mut());
+                (started, first, second)
+            })
+        }
     });
 
     let greetings = handle.join().expect("Thread panicked");
@@ -833,6 +810,7 @@ fn test_full_sapi_worker_flow() {
     assert_eq!(
         greetings,
         (
+            true,
             Some("Hello, req1!".to_string()),
             Some("Hello, req2!".to_string())
         )
@@ -864,34 +842,29 @@ fn test_sapi_trait_captures_headers() {
         let _thread_guard = PhpThreadGuard::new();
 
         let mut ctx = TestContext::new();
-        let ctx_ptr: *mut c_void = (&raw mut ctx).cast::<c_void>();
 
-        unsafe {
-            let globals = &mut *ext_php_rs::ffi::ext_php_rs_sapi_globals();
-            globals.server_context = ctx_ptr;
-        }
+        // SAFETY: the module of `TestSapi` runs between `php_module_startup`
+        // and `php_module_shutdown`, the thread guard gives this thread PHP
+        // state, no request runs here yet, and the closure shuts its request
+        // down.
+        let started = unsafe {
+            TestSapi::run_request(&mut ctx, || {
+                let started = php_request_startup() == ZEND_RESULT_CODE_SUCCESS;
+                let _ = try_catch(|| {
+                    Embed::eval("(function () { header('X-Test: ferron'); echo 'x'; })()")
+                });
+                php_request_shutdown(std::ptr::null_mut());
+                started
+            })
+        };
 
-        let result = unsafe { php_request_startup() };
-        assert_eq!(result, ZEND_RESULT_CODE_SUCCESS);
-
-        let _ = try_catch_first(|| Embed::eval("header('X-Test: ferron'); echo 'x';"));
-
-        unsafe {
-            php_request_shutdown(std::ptr::null_mut());
-        }
-
-        let captured_headers = ctx.headers.clone();
-
-        unsafe {
-            let globals = &mut *ext_php_rs::ffi::ext_php_rs_sapi_globals();
-            globals.server_context = std::ptr::null_mut();
-        }
-
-        captured_headers
+        (started, ctx.headers, ctx.output)
     });
 
-    let headers = handle.join().expect("Thread panicked");
+    let (started, headers, output) = handle.join().expect("Thread panicked");
 
+    assert!(started);
+    assert_eq!(output, b"x");
     assert!(
         headers.iter().any(|(n, v)| n == "X-Test" && v == "ferron"),
         "Expected X-Test: ferron header, got: {headers:?}"

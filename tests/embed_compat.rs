@@ -63,12 +63,6 @@ fn embed_traits_are_the_sapi_traits() {
         fn read_cookies(&self) -> Option<&str> {
             None
         }
-        fn finish_request(&mut self) -> bool {
-            true
-        }
-        fn is_request_finished(&self) -> bool {
-            true
-        }
     }
     struct MySapi;
     impl sapi::Sapi for MySapi {

@@ -394,6 +394,7 @@ bind! {
     php_default_post_reader,
     php_default_treat_data,
     php_default_input_filter,
+    PARSE_SERVER,
     zend_error,
     php_ini_builder,
     php_ini_builder_prepend,

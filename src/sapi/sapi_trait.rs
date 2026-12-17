@@ -1,28 +1,36 @@
 use crate::builders::SapiBuilder;
 use crate::error::Result;
-use crate::ffi::{ext_php_rs_sapi_globals, sapi_header_struct, sapi_headers_struct};
+use crate::ffi::{
+    ZEND_RESULT_CODE_SUCCESS, ext_php_rs_sapi_globals, sapi_header_struct, sapi_headers_struct,
+};
 use crate::sapi::SapiModule;
-use crate::sapi::context::ServerContext;
-use crate::sapi::server_vars::ServerVarRegistrar;
+use crate::sapi::context::{RequestInfo, ServerContext};
+use crate::sapi::server_vars::{ServerVarRegistrar, estrndup};
 use crate::types::Zval;
+use crate::zend::sapi_activate::sapi_globals_borrowed_mut;
+use crate::zend::{CatchError, bailout, try_catch};
+use std::any::TypeId;
 use std::cell::{Cell, RefCell};
-use std::ffi::{CString, c_char, c_int, c_void};
-use std::ptr::NonNull;
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::panic::{AssertUnwindSafe, resume_unwind};
+use std::ptr::{self, NonNull};
 
 /// Safe wrapper around `sapi_headers_struct` providing access to the HTTP
-/// response code set by PHP.
+/// response code and status line set by PHP.
 ///
 /// ext-php-rs creates this snapshot and passes it to
-/// [`Sapi::send_headers`]. The response code is copied before user code runs,
-/// so the safe API does not borrow the Zend structure.
+/// [`Sapi::send_headers`]. The values are copied before user code runs, so
+/// the safe API does not borrow the Zend structure.
 pub struct SapiHeaders {
     http_response_code: i32,
+    http_status_line: Option<Box<str>>,
 }
 
 impl std::fmt::Debug for SapiHeaders {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SapiHeaders")
             .field("http_response_code", &self.http_response_code())
+            .field("http_status_line", &self.http_status_line())
             .finish()
     }
 }
@@ -32,17 +40,38 @@ impl SapiHeaders {
     ///
     /// # Safety
     ///
-    /// `raw` must be valid and readable for the duration of the callback.
+    /// `raw` must be valid and readable for the duration of the call. Its
+    /// `http_status_line` must be null or point to a NUL-terminated string
+    /// that is readable for the duration of the call.
     unsafe fn snapshot(raw: NonNull<sapi_headers_struct>) -> Self {
         // SAFETY: The caller guarantees that `raw` is readable for this copy.
-        let http_response_code = unsafe { raw.as_ref().http_response_code };
-        Self { http_response_code }
+        let raw = unsafe { raw.as_ref() };
+        let http_status_line = NonNull::new(raw.http_status_line).and_then(|line| {
+            // SAFETY: The caller guarantees that a non-null status line is a
+            // readable NUL-terminated string during this copy.
+            let line = unsafe { CStr::from_ptr(line.as_ptr()) };
+            line.to_str().ok().map(Box::from)
+        });
+        Self {
+            http_response_code: raw.http_response_code,
+            http_status_line,
+        }
     }
 
     /// Returns the HTTP response code set by PHP (e.g. 200, 404, 500).
     #[must_use]
     pub fn http_response_code(&self) -> i32 {
         self.http_response_code
+    }
+
+    /// Returns the status line that the script set with
+    /// `header('HTTP/1.1 404 Not Found')`, if any.
+    ///
+    /// PHP also gives this line to [`Sapi::send_header`] before the other
+    /// headers.
+    #[must_use]
+    pub fn http_status_line(&self) -> Option<&str> {
+        self.http_status_line.as_deref()
     }
 }
 
@@ -149,22 +178,21 @@ impl SendHeadersResult {
 
 /// High-level trait for implementing a custom PHP SAPI in safe Rust.
 ///
-/// Generates `extern "C"` trampoline functions that retrieve `Self::Context`
-/// from `SG(server_context)` and dispatch to safe trait methods.
+/// [`Sapi::build_module`] builds a module whose callbacks reach the context
+/// of the request that [`Sapi::run_request`] runs on the same thread.
 ///
-/// # Obligations
-///
-/// The embedder starts the module with `sapi_startup`. While the module is
-/// the process SAPI, `SG(server_context)` must be null or point to a live
-/// `Self::Context` that no other code reads or writes during a callback.
-///
-/// A callback that runs PHP code which calls the SAPI again (reentrancy)
-/// gets fallback values instead of the context.
+/// A callback runs with the context taken out of its request. PHP code that
+/// the callback runs, and that calls the SAPI again, gets fallback values.
+/// A callback that panics also gives the fallback value: `ub_write` and
+/// `read_post` return `0`, `read_cookies` returns no cookies, `send_headers`
+/// returns [`SendHeadersResult::SentSuccessfully`], and the other callbacks do
+/// nothing. A callback must not run PHP code: the output of the engine is
+/// in an intermediate state while it runs.
 ///
 /// # Examples
 ///
 /// ```rust,no_run
-/// use ext_php_rs::sapi::{Sapi, ServerContext, RequestInfo, ServerVarRegistrar};
+/// use ext_php_rs::sapi::{Sapi, ServerContext, RequestInfo};
 ///
 /// struct MySapi;
 /// struct MyCtx;
@@ -173,8 +201,6 @@ impl SendHeadersResult {
 ///     fn init_request_info(&self, _info: &mut RequestInfo) {}
 ///     fn read_post(&mut self, _buf: &mut [u8]) -> usize { 0 }
 ///     fn read_cookies(&self) -> Option<&str> { None }
-///     fn finish_request(&mut self) -> bool { true }
-///     fn is_request_finished(&self) -> bool { true }
 /// }
 ///
 /// impl Sapi for MySapi {
@@ -196,9 +222,15 @@ pub trait Sapi: Send + Sync + 'static {
     fn pretty_name() -> &'static str;
 
     /// Write output. Called by PHP's `echo`, `print`, etc.
+    ///
+    /// `buf` is a copy of the output, so it stays valid for the whole call.
     fn ub_write(ctx: &mut Self::Context, buf: &[u8]) -> usize;
 
     /// Log a message from PHP.
+    ///
+    /// `syslog_type` is a syslog priority such as `LOG_NOTICE`, or `-1` for
+    /// `error_log($message, 4)`. This callback gets no context, and it also
+    /// runs outside [`Sapi::run_request`].
     fn log_message(message: &str, syslog_type: i32);
 
     /// Flush output buffer.
@@ -210,21 +242,53 @@ pub trait Sapi: Send + Sync + 'static {
     }
 
     /// Send a single response header.
+    ///
+    /// When the script sets a status line, PHP gives it first, for example
+    /// `HTTP/1.1 404 Not Found`. [`Sapi::end_headers`] follows the last
+    /// header.
     fn send_header(_ctx: &mut Self::Context, _header: &SapiHeader) {}
 
-    /// Read POST body chunk. Delegates to `ServerContext::read_post` by default.
-    fn read_post(ctx: &mut Self::Context, buf: &mut [u8]) -> usize {
-        ctx.read_post(buf)
-    }
-
-    /// Read cookie header. Delegates to `ServerContext::read_cookies` by
-    /// default.
-    fn read_cookies(ctx: &mut Self::Context) -> Option<String> {
-        ctx.read_cookies().map(String::from)
-    }
+    /// Called after the last [`Sapi::send_header`] of the response.
+    fn end_headers(_ctx: &mut Self::Context) {}
 
     /// Register `$_SERVER` variables.
     fn register_server_variables(_ctx: &mut Self::Context, _registrar: &mut ServerVarRegistrar) {}
+
+    /// Runs `f` as one request with `ctx` as its context.
+    ///
+    /// Before `f`, the function fills `SG(request_info)` from
+    /// [`ServerContext::init_request_info`]. While `f` runs, the callbacks of
+    /// the module of [`Sapi::build_module`] get `ctx`. After `f`, the function
+    /// clears the context and the request info.
+    ///
+    /// `f` starts the request, runs the scripts and shuts the request down,
+    /// for example with `php_request_startup`, `sapi::eval` and
+    /// `php_request_shutdown`. PHP uses the context until the shutdown
+    /// returns. A bailout or a panic in `f` passes through after the cleanup.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure that:
+    ///
+    /// - PHP runs with the module of [`Sapi::build_module`] of `Self` as its
+    ///   SAPI, between `php_module_startup` and `php_module_shutdown`;
+    /// - this thread can run PHP requests: on a ZTS build, it has PHP thread
+    ///   state, for example from a `PhpThreadGuard`;
+    /// - no request runs on this thread when the function starts, and `f`
+    ///   shuts down each request that it starts.
+    ///
+    /// # Panics
+    ///
+    /// If another `run_request` or a SAPI callback runs on this thread, or if
+    /// a Rust guard from `SapiGlobals::get_mut` is alive.
+    unsafe fn run_request<R>(ctx: &mut Self::Context, f: impl FnOnce() -> R) -> R
+    where
+        Self: Sized,
+    {
+        // SAFETY: the caller upholds the contract of `run_request`, which is
+        // the contract of `run_request_scope`.
+        unsafe { run_request_scope::<Self, R>(ctx, f) }
+    }
 
     /// Build a [`SapiModule`] from this trait implementation.
     ///
@@ -236,6 +300,8 @@ pub trait Sapi: Send + Sync + 'static {
         Self: Sized,
     {
         SapiBuilder::new(Self::name(), Self::pretty_name())
+            .activate_function(trampoline_activate)
+            .deactivate_function(trampoline_deactivate)
             .ub_write_function(trampoline_ub_write::<Self>)
             .log_message_function(trampoline_log_message::<Self>)
             .flush_function(trampoline_flush::<Self>)
@@ -248,65 +314,221 @@ pub trait Sapi: Send + Sync + 'static {
     }
 }
 
+/// The context of the request that [`Sapi::run_request`] runs on this thread.
+#[derive(Clone, Copy)]
+struct ActiveContext {
+    sapi: TypeId,
+    // Safety invariant: `ctx` comes from the `&mut S::Context` given to
+    // `run_request_scope::<S>`, where `S` is the type of `sapi`, and that
+    // borrow lasts until the scope takes this value out of `REQUEST`.
+    ctx: NonNull<c_void>,
+}
+
 thread_local! {
-    static SERVER_CONTEXT_BORROWED: Cell<bool> = const { Cell::new(false) };
-    static READ_COOKIES_STRING: RefCell<Option<CString>> = const { RefCell::new(None) };
+    static REQUEST: Cell<Option<ActiveContext>> = const { Cell::new(None) };
+    static SCOPE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
+    static PROTO_NUM: Cell<Option<c_int>> = const { Cell::new(None) };
+    static OUTPUT: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    static COOKIES: RefCell<Option<CString>> = const { RefCell::new(None) };
 }
 
-struct ContextBorrowGuard;
+static SERVER_CONTEXT_MARKER: u8 = 0;
 
-impl Drop for ContextBorrowGuard {
-    fn drop(&mut self) {
-        SERVER_CONTEXT_BORROWED.set(false);
-    }
+/// Returns `true` while a [`Sapi`] callback runs user code on this thread.
+pub(crate) fn in_sapi_callback() -> bool {
+    IN_CALLBACK.get()
 }
 
-/// Borrows `SG(server_context)` as `&mut S::Context` for the duration of `f`.
+fn optional_cstring(value: Option<String>) -> Option<CString> {
+    value.and_then(|value| CString::new(value).ok())
+}
+
+fn cstring_ptr(value: Option<&CString>) -> *mut c_char {
+    value.map_or(ptr::null_mut(), |value| value.as_ptr().cast_mut())
+}
+
+fn optional_estrndup(value: Option<&str>) -> *mut c_char {
+    value.map_or(ptr::null_mut(), |value| estrndup(value.as_bytes()))
+}
+
+/// # Safety
 ///
-/// Returns `fallback` without calling `f` when:
-/// - the context is already borrowed on this thread (reentrancy),
-/// - a Rust `&mut` guard to the SAPI globals is alive,
-/// - `SG(server_context)` is null.
-fn with_server_context<S: Sapi, R>(fallback: R, f: impl FnOnce(&mut S::Context) -> R) -> R {
-    if SERVER_CONTEXT_BORROWED.get() || crate::zend::sapi_activate::sapi_globals_borrowed_mut() {
+/// See [`Sapi::run_request`].
+unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -> R) -> R {
+    assert!(
+        !SCOPE_ACTIVE.get() && !in_sapi_callback(),
+        "Sapi::run_request already runs on this thread"
+    );
+    assert!(
+        !sapi_globals_borrowed_mut(),
+        "a SapiGlobals::get_mut guard is alive"
+    );
+
+    let mut info = RequestInfo::default();
+    ctx.init_request_info(&mut info);
+    let method = optional_cstring(info.request_method.take());
+    let query = optional_cstring(info.query_string.take());
+    let uri = optional_cstring(info.request_uri.take());
+    let path = optional_cstring(info.path_translated.take());
+    let content_type = optional_cstring(info.content_type.take());
+    let auth_user = optional_estrndup(info.auth_user.as_deref());
+    let auth_password = optional_estrndup(info.auth_password.as_deref());
+
+    // SAFETY: by the contract of `run_request`, PHP runs on this thread, so
+    // `ext_php_rs_sapi_globals()` points to its live SAPI globals, and no
+    // Rust reference to them is alive (checked above). The writes go through
+    // place expressions and create no reference. `sapi_deactivate_module`
+    // `efree`s `auth_user` and `auth_password`, which `estrndup` allocated
+    // with the Zend allocator:
+    // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L488-L495
+    // The other strings stay alive until this function nulls the fields.
+    let previous_server_context = unsafe {
+        let globals = ext_php_rs_sapi_globals();
+        let request_info = &raw mut (*globals).request_info;
+        (*request_info).request_method = cstring_ptr(method.as_ref());
+        (*request_info).query_string = cstring_ptr(query.as_ref());
+        (*request_info).request_uri = cstring_ptr(uri.as_ref());
+        (*request_info).path_translated = cstring_ptr(path.as_ref());
+        (*request_info).content_type = cstring_ptr(content_type.as_ref());
+        (*request_info).content_length = info.content_length;
+        (*request_info).auth_user = auth_user;
+        (*request_info).auth_password = auth_password;
+        let previous = (*globals).server_context;
+        (*globals).server_context = (&raw const SERVER_CONTEXT_MARKER).cast_mut().cast();
+        previous
+    };
+    PROTO_NUM.set((info.proto_num != 0).then(|| c_int::from(info.proto_num)));
+    REQUEST.set(Some(ActiveContext {
+        sapi: TypeId::of::<S>(),
+        ctx: NonNull::from(ctx).cast(),
+    }));
+    SCOPE_ACTIVE.set(true);
+
+    let result = try_catch(AssertUnwindSafe(f));
+
+    SCOPE_ACTIVE.set(false);
+    REQUEST.set(None);
+    PROTO_NUM.set(None);
+    // SAFETY: as above. The fields that pointed to the strings of this frame
+    // are nulled before the strings drop. `auth_user` and `auth_password`
+    // stay with the engine, which frees them at request shutdown.
+    unsafe {
+        let globals = ext_php_rs_sapi_globals();
+        let request_info = &raw mut (*globals).request_info;
+        (*request_info).request_method = ptr::null();
+        (*request_info).query_string = ptr::null_mut();
+        (*request_info).request_uri = ptr::null_mut();
+        (*request_info).path_translated = ptr::null_mut();
+        (*request_info).content_type = ptr::null();
+        (*request_info).content_length = 0;
+        (*request_info).cookie_data = ptr::null_mut();
+        (*globals).server_context = previous_server_context;
+    }
+    COOKIES.with_borrow_mut(Option::take);
+    drop((method, query, uri, path, content_type, info));
+
+    match result {
+        Ok(value) => value,
+        // SAFETY: the strings and the request info of this frame are dropped
+        // above, and `f` was moved into `try_catch`. What stays in this frame
+        // has no destructor to skip. `bailout` jumps to the `zend_try` that
+        // encloses the caller, as the bailout in `f` would have.
+        Err(CatchError::Bailout) => unsafe { bailout() },
+        Err(CatchError::Panic(message)) => resume_unwind(Box::new(message)),
+        Err(error) => panic!("the request closure did not return: {error}"),
+    }
+}
+
+/// Lends the context of the request to `f`, or returns `fallback`.
+///
+/// Returns `fallback` without calling `f` when no [`Sapi::run_request`] of
+/// `S` runs on this thread, when a callback already holds the context
+/// (reentrancy), or when a Rust `&mut` guard to the SAPI globals is alive.
+/// `f` also gives `fallback` when it panics. A bailout in `f` passes through
+/// after the context is back in its request.
+fn with_server_context<S: Sapi, R: Copy>(fallback: R, f: impl FnOnce(&mut S::Context) -> R) -> R {
+    if sapi_globals_borrowed_mut() {
+        return fallback;
+    }
+    let Some(active) = REQUEST.take() else {
+        return fallback;
+    };
+    if active.sapi != TypeId::of::<S>() {
+        REQUEST.set(Some(active));
         return fallback;
     }
 
-    // SAFETY: PHP calls the trampolines during a request on this thread, so
-    // the SAPI globals that `ext_php_rs_sapi_globals()` points to are live. No
-    // Rust `&mut` to them exists (checked above). The place read copies one
-    // pointer field and creates no reference to the struct.
-    let ctx_ptr = unsafe { (*ext_php_rs_sapi_globals()).server_context };
-    if ctx_ptr.is_null() {
-        return fallback;
+    // SAFETY: by the invariant of `ActiveContext`, `active.ctx` is the
+    // `&mut S::Context` of the running scope of `S` (the type id matches), and
+    // that borrow is alive. `REQUEST` held the only copy of the pointer, and it
+    // is empty until this function puts the value back, so no other reference
+    // to the context is created while this one lives.
+    let ctx = unsafe { active.ctx.cast::<S::Context>().as_mut() };
+    let in_callback = IN_CALLBACK.replace(true);
+    let result = try_catch(AssertUnwindSafe(|| f(ctx)));
+    IN_CALLBACK.set(in_callback);
+    REQUEST.set(Some(active));
+
+    match result {
+        Ok(value) => value,
+        // SAFETY: `R` is `Copy` and every other value in this frame is `Copy`
+        // or moved, so the jump skips no destructor. PHP calls SAPI callbacks
+        // from engine code that runs inside the `zend_try` of the request.
+        Err(CatchError::Bailout) => unsafe { bailout() },
+        Err(_) => fallback,
     }
+}
 
-    SERVER_CONTEXT_BORROWED.set(true);
-    let _guard = ContextBorrowGuard;
+extern "C" fn trampoline_activate() -> c_int {
+    if let Some(proto_num) = PROTO_NUM.get()
+        && !sapi_globals_borrowed_mut()
+    {
+        // SAFETY: PHP calls `activate` from `sapi_activate` on this thread, so
+        // the SAPI globals are live, and no Rust reference to them is alive
+        // (checked above). `sapi_activate` sets `proto_num` to 1000 just
+        // before, and leaves the override to this callback:
+        // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L421-L425
+        unsafe { (*ext_php_rs_sapi_globals()).request_info.proto_num = proto_num };
+    }
+    ZEND_RESULT_CODE_SUCCESS
+}
 
-    // SAFETY: the caller of `Sapi::build_module` guarantees that
-    // `SG(server_context)` is null or points to a live `S::Context` that no
-    // other code reads or writes during a callback (see `Sapi` trait docs).
-    // The borrow flag prevents a second `&mut` from being created on
-    // reentrant calls, so this is the only live mutable reference.
-    let ctx = unsafe { &mut *ctx_ptr.cast::<S::Context>() };
-    f(ctx)
+extern "C" fn trampoline_deactivate() -> c_int {
+    if sapi_globals_borrowed_mut() {
+        return ZEND_RESULT_CODE_SUCCESS;
+    }
+    // SAFETY: PHP calls `deactivate` from `sapi_deactivate_module` on this
+    // thread, so the SAPI globals are live, and no Rust reference to them is
+    // alive (checked above). The write goes through a place expression.
+    unsafe { (*ext_php_rs_sapi_globals()).request_info.cookie_data = ptr::null_mut() };
+    COOKIES.with_borrow_mut(Option::take);
+    ZEND_RESULT_CODE_SUCCESS
 }
 
 extern "C" fn trampoline_ub_write<S: Sapi>(str: *const c_char, str_length: usize) -> usize {
     if str.is_null() || str_length == 0 {
         return 0;
     }
-    // SAFETY: `from_raw_parts` needs a non-null pointer, aligned for `u8`,
-    // valid for reads of `str_length` initialized bytes in one object, which
-    // nothing writes while the slice lives. `str` is non-null (checked above)
-    // and `u8` has alignment 1. PHP passes `str_length` bytes of the string or
-    // buffer that it writes out, and does not change them during the call:
-    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L228-L233
-    // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
-    // One object is at most `isize::MAX` bytes.
-    let buf = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
-    with_server_context::<S, usize>(0, |ctx| S::ub_write(ctx, buf))
+    with_server_context::<S, usize>(0, |ctx| {
+        let mut output = OUTPUT.take();
+        output.clear();
+        // SAFETY: `from_raw_parts` needs a non-null pointer, aligned for `u8`,
+        // valid for reads of `str_length` initialized bytes in one object,
+        // which nothing writes while the slice lives. `str` is non-null
+        // (checked above) and `u8` has alignment 1. PHP passes `str_length`
+        // bytes of the string or buffer that it writes out, and does not
+        // change them before user code runs. The slice dies after the copy,
+        // before user code runs:
+        // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L228-L233
+        // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
+        // One object is at most `isize::MAX` bytes.
+        output
+            .extend_from_slice(unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) });
+        let written = S::ub_write(ctx, &output);
+        OUTPUT.set(output);
+        written
+    })
 }
 
 extern "C" fn trampoline_log_message<S: Sapi>(message: *const c_char, syslog_type: c_int) {
@@ -316,29 +538,40 @@ extern "C" fn trampoline_log_message<S: Sapi>(message: *const c_char, syslog_typ
     // SAFETY: PHP passes a NUL-terminated C string from `php_log_err_with_severity`.
     // The pointer is non-null (checked above) and valid for reads up to
     // and including the NUL terminator.
-    let msg = unsafe { std::ffi::CStr::from_ptr(message) };
+    let msg = unsafe { CStr::from_ptr(message) };
     let msg_str = msg.to_string_lossy();
-    S::log_message(&msg_str, syslog_type);
+    let in_callback = IN_CALLBACK.replace(true);
+    let result = try_catch(AssertUnwindSafe(|| S::log_message(&msg_str, syslog_type)));
+    IN_CALLBACK.set(in_callback);
+    drop(msg_str);
+
+    if let Err(CatchError::Bailout) = result {
+        // SAFETY: `msg_str` is dropped above, `result` holds
+        // `CatchError::Bailout`, which owns no heap data, and every other value
+        // in this frame is `Copy`, so the jump skips no destructor. `bailout`
+        // jumps to the `zend_try` that encloses the caller, as the bailout in
+        // `S::log_message` would have.
+        unsafe { bailout() }
+    }
 }
 
-extern "C" fn trampoline_flush<S: Sapi>(server_context: *mut c_void) {
-    let _ = server_context;
+extern "C" fn trampoline_flush<S: Sapi>(_server_context: *mut c_void) {
     with_server_context::<S, ()>((), |ctx| S::flush(ctx));
 }
 
 extern "C" fn trampoline_send_headers<S: Sapi>(sapi_headers: *mut sapi_headers_struct) -> c_int {
+    let fallback = SendHeadersResult::SentSuccessfully.into_c_int();
     let Some(sapi_headers) = NonNull::new(sapi_headers) else {
-        return SendHeadersResult::Failed.into_c_int();
+        return fallback;
     };
     // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
     // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
     // The pointer is non-null (checked above), aligned, and valid for the
-    // duration of this callback. The snapshot copies the integer field, so
-    // no reference outlives the callback.
+    // duration of this callback. `http_status_line` is null or a string that
+    // `sapi_header_op` allocated with `estrdup`. The snapshot copies the
+    // values, so no reference outlives the callback.
     let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
-    with_server_context::<S, c_int>(SendHeadersResult::Failed.into_c_int(), |ctx| {
-        S::send_headers(ctx, &headers).into_c_int()
-    })
+    with_server_context::<S, c_int>(fallback, |ctx| S::send_headers(ctx, &headers).into_c_int())
 }
 
 extern "C" fn trampoline_send_header<S: Sapi>(
@@ -346,6 +579,7 @@ extern "C" fn trampoline_send_header<S: Sapi>(
     _server_context: *mut c_void,
 ) {
     let Some(header) = NonNull::new(header) else {
+        with_server_context::<S, ()>((), |ctx| S::end_headers(ctx));
         return;
     };
     // SAFETY: PHP passes a readable `sapi_header_struct` from `sapi_send_headers`
@@ -376,20 +610,17 @@ extern "C" fn trampoline_read_post<S: Sapi>(buffer: *mut c_char, length: usize) 
     // write above initialized all `length` bytes, one object is at most
     // `isize::MAX` bytes, and PHP does not touch the buffer during the call.
     let buf = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
-    with_server_context::<S, usize>(0, |ctx| S::read_post(ctx, buf).min(length))
+    with_server_context::<S, usize>(0, |ctx| ctx.read_post(buf).min(length))
 }
 
 extern "C" fn trampoline_read_cookies<S: Sapi>() -> *mut c_char {
-    with_server_context::<S, *mut c_char>(std::ptr::null_mut(), |ctx| match S::read_cookies(ctx) {
-        Some(cookies) => match CString::new(cookies) {
-            Ok(c) => {
-                let ptr = c.as_ptr().cast_mut();
-                READ_COOKIES_STRING.with(|cell| cell.borrow_mut().replace(c));
-                ptr
-            }
-            Err(_) => std::ptr::null_mut(),
-        },
-        None => std::ptr::null_mut(),
+    with_server_context::<S, *mut c_char>(ptr::null_mut(), |ctx| {
+        let Some(cookies) = ctx.read_cookies().and_then(|c| CString::new(c).ok()) else {
+            return ptr::null_mut();
+        };
+        let ptr = cookies.as_ptr().cast_mut();
+        COOKIES.with_borrow_mut(|cell| cell.replace(cookies));
+        ptr
     })
 }
 
@@ -429,14 +660,6 @@ mod tests {
 
         fn read_cookies(&self) -> Option<&str> {
             panic!("read_cookies callback must not be invoked");
-        }
-
-        fn finish_request(&mut self) -> bool {
-            panic!("finish_request callback must not be invoked");
-        }
-
-        fn is_request_finished(&self) -> bool {
-            panic!("is_request_finished callback must not be invoked");
         }
     }
 
@@ -634,9 +857,8 @@ mod tests {
     fn null_trampoline_inputs_take_fast_paths() {
         assert_eq!(
             trampoline_send_headers::<PanicSapi>(std::ptr::null_mut()),
-            SendHeadersResult::Failed.into_c_int()
+            SendHeadersResult::SentSuccessfully.into_c_int()
         );
-        trampoline_send_header::<PanicSapi>(std::ptr::null_mut(), std::ptr::null_mut());
     }
 
     #[derive(Default)]
@@ -656,14 +878,6 @@ mod tests {
 
         fn read_cookies(&self) -> Option<&str> {
             Some("session=abc")
-        }
-
-        fn finish_request(&mut self) -> bool {
-            true
-        }
-
-        fn is_request_finished(&self) -> bool {
-            false
         }
     }
 
@@ -693,16 +907,13 @@ mod tests {
     }
 
     fn run_with_context<R: Default>(ctx: &mut RecordingContext, f: impl FnOnce() -> R) -> R {
-        let ctx_ptr = std::ptr::from_mut(ctx).cast::<c_void>();
         Embed::run(AssertUnwindSafe(|| {
-            // SAFETY: the SAPI globals of this thread are live inside
-            // `Embed::run`, and no Rust reference to them is alive.
-            let previous = unsafe {
-                std::mem::replace(&mut (*ext_php_rs_sapi_globals()).server_context, ctx_ptr)
-            };
+            REQUEST.set(Some(ActiveContext {
+                sapi: TypeId::of::<RecordingSapi>(),
+                ctx: NonNull::from(&mut *ctx).cast(),
+            }));
             let result = f();
-            // SAFETY: as above.
-            unsafe { (*ext_php_rs_sapi_globals()).server_context = previous };
+            REQUEST.set(None);
             result
         }))
     }
