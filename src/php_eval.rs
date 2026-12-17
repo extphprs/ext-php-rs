@@ -22,7 +22,7 @@
 
 use crate::ffi;
 use crate::types::ZendStr;
-use crate::zend::{CatchError, try_catch};
+use crate::zend::{CatchError, ExecutorGlobals, try_catch};
 use std::mem;
 use std::panic::AssertUnwindSafe;
 
@@ -105,6 +105,13 @@ pub fn execute(code: impl AsRef<[u8]>) -> Result<(), PhpEvalError> {
 
     unsafe { (*eg).error_reporting = prev_error_reporting };
 
+    // SAFETY: `EG(exception)` is null or a live object that the engine owns.
+    // Nothing catches the exception of a failed compile or execute, so it is
+    // released here. The unwind_exit of `exit()` stays, so the request still ends.
+    if unsafe { (*eg).exception.as_ref() }.is_some_and(|ex| !ex.is_unwind_exit()) {
+        ExecutorGlobals::clear_exception();
+    }
+
     match result {
         Err(CatchError::Panic(message)) => Err(PhpEvalError::Panic(message)),
         Err(_) => Err(PhpEvalError::Bailout),
@@ -164,10 +171,12 @@ mod tests {
 
     #[test]
     fn test_execute_exception() {
-        Embed::run(|| {
+        let pending = Embed::run(|| {
             let result = execute(b"<?php throw new \\RuntimeException('test');");
             assert!(matches!(result, Err(PhpEvalError::ExecutionFailed)));
+            Some(ExecutorGlobals::has_exception())
         });
+        assert_eq!(pending, Some(false));
     }
 
     #[test]
@@ -180,10 +189,12 @@ mod tests {
 
     #[test]
     fn test_execute_compilation_error() {
-        Embed::run(|| {
+        let pending = Embed::run(|| {
             let result = execute(b"<?php this is not valid php {{{");
             assert!(matches!(result, Err(PhpEvalError::CompilationFailed)));
+            Some(ExecutorGlobals::has_exception())
         });
+        assert_eq!(pending, Some(false));
     }
 
     #[test]
