@@ -7,10 +7,11 @@ thread.
 
 ## How it works
 
-A full PHP request cycle destroys and re-creates the executor state. Worker
-mode instead performs a lightweight shutdown that tears down only the SAPI
-and output layers, then re-activates them for the next request. This keeps
-compiled classes and functions in memory while resetting request-scoped state.
+A full PHP request cycle destroys the executor state and makes it again.
+Worker mode stops only the SAPI and the output layers, and starts them again
+for the next request. PHP keeps the compiled classes and functions in memory.
+Global variables, static variables and `ini_set()` values also stay from one
+request to the next.
 
 ## API
 
