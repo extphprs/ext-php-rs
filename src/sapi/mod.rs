@@ -141,8 +141,11 @@ pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), ScriptError> {
 ///
 /// Returns an error if `code` contains a NUL byte, or if the code does not
 /// compile, throws or bails out. An uncaught exception gives
-/// [`ScriptError::ExecuteError`] with the exception, and the engine has no
-/// pending exception after the call. `exit()` gives [`ScriptError::Exit`].
+/// [`ScriptError::ExecuteError`] with the exception. `exit()` gives
+/// [`ScriptError::Exit`]. Called from PHP, for example in a
+/// `#[php_function]`, the exception or the `exit()` stays pending and reaches
+/// the PHP caller. With no PHP frame running, the engine has no pending
+/// exception after the call.
 ///
 /// # Example
 ///
@@ -169,17 +172,31 @@ pub fn eval(code: &str) -> Result<Zval, ScriptError> {
         )
     }));
 
+    let in_php_frame = !ExecutorGlobals::get().current_execute_data.is_null();
     match exec_result {
         Err(err) => Err(ScriptError::CatchError(err)),
         Ok(code) => match Thrown::pending() {
             None if code == ZEND_RESULT_CODE_SUCCESS => Ok(result),
             Some(Thrown::Exit) => {
-                ExecutorGlobals::clear_exception();
+                if !in_php_frame {
+                    ExecutorGlobals::clear_exception();
+                }
                 Err(ScriptError::Exit(ExecutorGlobals::get().exit_status))
             }
+            _ if in_php_frame => Err(ScriptError::ExecuteError(pending_exception())),
             _ => Err(ScriptError::ExecuteError(ExecutorGlobals::take_exception())),
         },
     }
+}
+
+fn pending_exception() -> Option<ZBox<ZendObject>> {
+    let exception = ExecutorGlobals::get().exception;
+    // SAFETY: `EG(exception)` is null or a live object that the engine owns.
+    let exception = unsafe { exception.as_mut() }?;
+    exception.add_ref();
+    // SAFETY: the engine keeps its reference, and the box owns the one added
+    // above.
+    Some(unsafe { ZBox::from_raw(exception) })
 }
 
 #[cfg(all(test, feature = "embed"))]

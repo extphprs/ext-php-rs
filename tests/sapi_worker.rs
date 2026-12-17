@@ -95,9 +95,15 @@ pub fn request_line() -> String {
     )
 }
 
+#[php_function]
+pub fn eval_in_php(code: &str) -> bool {
+    eval(code).is_err()
+}
+
 #[php_module]
 pub fn module(module: ModuleBuilder) -> ModuleBuilder {
     module
+        .function(wrap_function!(eval_in_php))
         .function(wrap_function!(shutdown_from_php))
         .function(wrap_function!(upper_output))
         .function(wrap_function!(request_line))
@@ -451,6 +457,47 @@ fn eval_returns_an_uncaught_exception() {
 
     assert_eq!(class.as_deref(), Some("LogicException"));
     assert_eq!(next, Some(3));
+}
+
+#[test]
+fn eval_from_php_leaves_the_exception_to_the_php_caller() {
+    let caught = with_php(|| {
+        try_catch_first(|| {
+            eval(
+                "(function () {
+                    try {
+                        return eval_in_php('throw new LogicException(\\'from eval\\')')
+                            ? 'swallowed'
+                            : 'not reported';
+                    } catch (LogicException $e) {
+                        return $e->getMessage();
+                    }
+                })()",
+            )
+            .ok()
+            .and_then(|zval| zval.string())
+        })
+        .ok()
+        .flatten()
+    });
+
+    assert_eq!(caught.as_deref(), Some("from eval"));
+}
+
+#[test]
+fn eval_from_php_leaves_exit_to_the_php_caller() {
+    let status = with_php(|| {
+        try_catch_first(|| {
+            match eval("(function () { eval_in_php('exit(4)'); return 'continued'; })()") {
+                Err(ScriptError::Exit(status)) => Some(status),
+                _ => None,
+            }
+        })
+        .ok()
+        .flatten()
+    });
+
+    assert_eq!(status, Some(4));
 }
 
 #[test]
