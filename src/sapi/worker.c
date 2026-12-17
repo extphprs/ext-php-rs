@@ -6,7 +6,7 @@
 #include "zend_exceptions.h"
 #include "ext/standard/basic_functions.h"
 
-#define EXT_PHP_RS_WORKER_EXECUTION_ACTIVE 1
+const int ext_php_rs_worker_execution_active = EXT_PHP_RS_WORKER_EXECUTION_ACTIVE;
 
 static bool ext_php_rs_worker_needs_restart(void) {
 #ifdef ZEND_HAS_OOM

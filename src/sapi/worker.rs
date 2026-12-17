@@ -1,10 +1,10 @@
 use std::cell::Cell;
-use std::ffi::c_int;
 
-use super::ffi::{ext_php_rs_worker_request_shutdown, ext_php_rs_worker_request_startup};
+use super::ffi::{
+    ext_php_rs_worker_execution_active, ext_php_rs_worker_request_shutdown,
+    ext_php_rs_worker_request_startup,
+};
 use crate::ffi::ZEND_RESULT_CODE_SUCCESS;
-
-const EXECUTION_ACTIVE: c_int = 1;
 
 thread_local! {
     static SHUT_DOWN: Cell<bool> = const { Cell::new(false) };
@@ -112,7 +112,7 @@ pub unsafe fn worker_request_startup() -> Result<(), WorkerError> {
             SHUT_DOWN.set(false);
             Ok(())
         }
-        EXECUTION_ACTIVE => Err(WorkerError::ExecutionActive),
+        code if code == ext_php_rs_worker_execution_active => Err(WorkerError::ExecutionActive),
         _ => Err(WorkerError::StartupFailed),
     }
 }
