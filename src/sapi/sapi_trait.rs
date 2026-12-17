@@ -274,8 +274,14 @@ pub trait Sapi: Send + Sync + 'static {
     ///   SAPI, between `php_module_startup` and `php_module_shutdown`;
     /// - this thread can run PHP requests: on a ZTS build, it has PHP thread
     ///   state, for example from a `PhpThreadGuard`;
-    /// - no request runs on this thread when the function starts, and `f`
-    ///   shuts down each request that it starts.
+    /// - no request is active on this thread when the function starts: no
+    ///   request started yet, or `php_request_shutdown` or
+    ///   [`worker_request_shutdown`](crate::sapi::worker_request_shutdown)
+    ///   stopped the last one;
+    /// - `f` stops each request that it starts, with `php_request_shutdown`
+    ///   or `worker_request_shutdown`. In worker mode, `f` runs one request:
+    ///   [`worker_request_startup`](crate::sapi::worker_request_startup), the
+    ///   scripts, then `worker_request_shutdown`.
     ///
     /// # Panics
     ///
