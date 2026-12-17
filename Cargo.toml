@@ -155,6 +155,11 @@ path = "tests/embed_compat.rs"
 required-features = ["embed"]
 
 [[test]]
+name = "sapi_context"
+path = "tests/sapi_context.rs"
+required-features = ["embed"]
+
+[[test]]
 name = "sapi_header_safety"
 path = "tests/sapi_header_safety.rs"
 required-features = ["embed"]
