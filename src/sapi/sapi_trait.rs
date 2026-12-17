@@ -11,7 +11,7 @@ use crate::types::Zval;
 use crate::zend::sapi_activate::sapi_globals_borrowed_mut;
 use crate::zend::{CatchError, bailout, try_catch};
 use std::any::TypeId;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::ptr::{self, NonNull};
@@ -321,25 +321,41 @@ struct ActiveContext {
     sapi: TypeId,
     // Safety invariant: `ctx` comes from the `&mut S::Context` given to
     // `run_request_scope::<S>`, where `S` is the type of `sapi`, and that
-    // borrow lasts until the scope takes this value out of `REQUEST`.
+    // borrow lasts until the scope takes this value out of `State::request`.
     ctx: NonNull<c_void>,
+    proto_num: Option<c_int>,
+}
+
+/// The SAPI state of this thread.
+struct State {
+    request: Cell<Option<ActiveContext>>,
+    in_callback: Cell<bool>,
+    output: Cell<Vec<u8>>,
+    cookies: Cell<Option<CString>>,
+}
+
+impl State {
+    /// Runs the user code `f` as a callback, catching a bailout or a panic.
+    fn run_callback<R>(&self, f: impl FnOnce() -> R) -> Result<R, CatchError> {
+        let outer = self.in_callback.replace(true);
+        let result = try_catch(AssertUnwindSafe(f));
+        self.in_callback.set(outer);
+        result
+    }
 }
 
 thread_local! {
-    static REQUEST: Cell<Option<ActiveContext>> = const { Cell::new(None) };
-    static SCOPE_ACTIVE: Cell<bool> = const { Cell::new(false) };
-    static IN_CALLBACK: Cell<bool> = const { Cell::new(false) };
-    static PROTO_NUM: Cell<Option<c_int>> = const { Cell::new(None) };
-    static OUTPUT: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
-    static COOKIES: RefCell<Option<CString>> = const { RefCell::new(None) };
+    static STATE: State = const {
+        State {
+            request: Cell::new(None),
+            in_callback: Cell::new(false),
+            output: Cell::new(Vec::new()),
+            cookies: Cell::new(None),
+        }
+    };
 }
 
 static SERVER_CONTEXT_MARKER: u8 = 0;
-
-/// Returns `true` while a [`Sapi`] callback runs user code on this thread.
-pub(crate) fn in_sapi_callback() -> bool {
-    IN_CALLBACK.get()
-}
 
 fn optional_cstring(value: Option<String>) -> Option<CString> {
     value.and_then(|value| CString::new(value).ok())
@@ -358,7 +374,7 @@ fn optional_estrndup(value: Option<&str>) -> *mut c_char {
 /// See [`Sapi::run_request`].
 unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -> R) -> R {
     assert!(
-        !SCOPE_ACTIVE.get() && !in_sapi_callback(),
+        STATE.with(|state| state.request.get().is_none() && !state.in_callback.get()),
         "Sapi::run_request already runs on this thread"
     );
     assert!(
@@ -399,18 +415,17 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
         (*globals).server_context = (&raw const SERVER_CONTEXT_MARKER).cast_mut().cast();
         previous
     };
-    PROTO_NUM.set((info.proto_num != 0).then(|| c_int::from(info.proto_num)));
-    REQUEST.set(Some(ActiveContext {
-        sapi: TypeId::of::<S>(),
-        ctx: NonNull::from(ctx).cast(),
-    }));
-    SCOPE_ACTIVE.set(true);
+    STATE.with(|state| {
+        state.request.set(Some(ActiveContext {
+            sapi: TypeId::of::<S>(),
+            ctx: NonNull::from(ctx).cast(),
+            proto_num: (info.proto_num != 0).then(|| c_int::from(info.proto_num)),
+        }));
+    });
 
     let result = try_catch(AssertUnwindSafe(f));
 
-    SCOPE_ACTIVE.set(false);
-    REQUEST.set(None);
-    PROTO_NUM.set(None);
+    STATE.with(|state| state.request.set(None));
     // SAFETY: as above. The fields that pointed to the strings of this frame
     // are nulled before the strings drop. `auth_user` and `auth_password`
     // stay with the engine, which frees them at request shutdown.
@@ -426,7 +441,7 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
         (*request_info).cookie_data = ptr::null_mut();
         (*globals).server_context = previous_server_context;
     }
-    COOKIES.with_borrow_mut(Option::take);
+    STATE.with(|state| state.cookies.take());
     drop((method, query, uri, path, content_type, info));
 
     match result {
@@ -452,37 +467,35 @@ fn with_server_context<S: Sapi, R: Copy>(fallback: R, f: impl FnOnce(&mut S::Con
     if sapi_globals_borrowed_mut() {
         return fallback;
     }
-    let Some(active) = REQUEST.take() else {
-        return fallback;
-    };
-    if active.sapi != TypeId::of::<S>() {
-        REQUEST.set(Some(active));
-        return fallback;
-    }
-
-    // SAFETY: by the invariant of `ActiveContext`, `active.ctx` is the
-    // `&mut S::Context` of the running scope of `S` (the type id matches), and
-    // that borrow is alive. `REQUEST` held the only copy of the pointer, and it
-    // is empty until this function puts the value back, so no other reference
-    // to the context is created while this one lives.
-    let ctx = unsafe { active.ctx.cast::<S::Context>().as_mut() };
-    let in_callback = IN_CALLBACK.replace(true);
-    let result = try_catch(AssertUnwindSafe(|| f(ctx)));
-    IN_CALLBACK.set(in_callback);
-    REQUEST.set(Some(active));
+    let result = STATE.with(|state| {
+        let active = state
+            .request
+            .get()
+            .filter(|active| active.sapi == TypeId::of::<S>())?;
+        state.request.set(None);
+        // SAFETY: by the invariant of `ActiveContext`, `active.ctx` is the
+        // `&mut S::Context` of the running scope of `S` (the type id
+        // matches), and that borrow is alive. `state.request` held the only
+        // copy of the pointer, and it is empty until the value goes back, so
+        // no other reference to the context is created while this one lives.
+        let ctx = unsafe { active.ctx.cast::<S::Context>().as_mut() };
+        let result = state.run_callback(|| f(ctx));
+        state.request.set(Some(active));
+        Some(result)
+    });
 
     match result {
-        Ok(value) => value,
+        Some(Ok(value)) => value,
         // SAFETY: `R` is `Copy` and every other value in this frame is `Copy`
         // or moved, so the jump skips no destructor. PHP calls SAPI callbacks
         // from engine code that runs inside the `zend_try` of the request.
-        Err(CatchError::Bailout) => unsafe { bailout() },
-        Err(_) => fallback,
+        Some(Err(CatchError::Bailout)) => unsafe { bailout() },
+        _ => fallback,
     }
 }
 
 extern "C" fn trampoline_activate() -> c_int {
-    if let Some(proto_num) = PROTO_NUM.get()
+    if let Some(proto_num) = STATE.with(|state| state.request.get()?.proto_num)
         && !sapi_globals_borrowed_mut()
     {
         // SAFETY: PHP calls `activate` from `sapi_activate` on this thread, so
@@ -503,7 +516,7 @@ extern "C" fn trampoline_deactivate() -> c_int {
     // thread, so the SAPI globals are live, and no Rust reference to them is
     // alive (checked above). The write goes through a place expression.
     unsafe { (*ext_php_rs_sapi_globals()).request_info.cookie_data = ptr::null_mut() };
-    COOKIES.with_borrow_mut(Option::take);
+    STATE.with(|state| state.cookies.take());
     ZEND_RESULT_CODE_SUCCESS
 }
 
@@ -512,7 +525,7 @@ extern "C" fn trampoline_ub_write<S: Sapi>(str: *const c_char, str_length: usize
         return 0;
     }
     with_server_context::<S, usize>(0, |ctx| {
-        let mut output = OUTPUT.take();
+        let mut output = STATE.with(|state| state.output.take());
         output.clear();
         // SAFETY: `from_raw_parts` needs a non-null pointer, aligned for `u8`,
         // valid for reads of `str_length` initialized bytes in one object,
@@ -527,7 +540,7 @@ extern "C" fn trampoline_ub_write<S: Sapi>(str: *const c_char, str_length: usize
         output
             .extend_from_slice(unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) });
         let written = S::ub_write(ctx, &output);
-        OUTPUT.set(output);
+        STATE.with(|state| state.output.set(output));
         written
     })
 }
@@ -541,9 +554,7 @@ extern "C" fn trampoline_log_message<S: Sapi>(message: *const c_char, syslog_typ
     // and including the NUL terminator.
     let msg = unsafe { CStr::from_ptr(message) };
     let msg_str = msg.to_string_lossy();
-    let in_callback = IN_CALLBACK.replace(true);
-    let result = try_catch(AssertUnwindSafe(|| S::log_message(&msg_str, syslog_type)));
-    IN_CALLBACK.set(in_callback);
+    let result = STATE.with(|state| state.run_callback(|| S::log_message(&msg_str, syslog_type)));
     drop(msg_str);
 
     if let Err(CatchError::Bailout) = result {
@@ -620,7 +631,7 @@ extern "C" fn trampoline_read_cookies<S: Sapi>() -> *mut c_char {
             return ptr::null_mut();
         };
         let ptr = cookies.as_ptr().cast_mut();
-        COOKIES.with_borrow_mut(|cell| cell.replace(cookies));
+        STATE.with(|state| state.cookies.set(Some(cookies)));
         ptr
     })
 }
@@ -645,8 +656,6 @@ extern "C" fn trampoline_register_server_variables<S: Sapi>(vars: *mut Zval) {
 mod tests {
     use super::*;
     use crate::embed::Embed;
-    use crate::sapi::RequestInfo;
-    use std::panic::AssertUnwindSafe;
 
     struct PanicContext;
 
@@ -909,12 +918,15 @@ mod tests {
 
     fn run_with_context<R: Default>(ctx: &mut RecordingContext, f: impl FnOnce() -> R) -> R {
         Embed::run(AssertUnwindSafe(|| {
-            REQUEST.set(Some(ActiveContext {
-                sapi: TypeId::of::<RecordingSapi>(),
-                ctx: NonNull::from(&mut *ctx).cast(),
-            }));
+            STATE.with(|state| {
+                state.request.set(Some(ActiveContext {
+                    sapi: TypeId::of::<RecordingSapi>(),
+                    ctx: NonNull::from(&mut *ctx).cast(),
+                    proto_num: None,
+                }));
+            });
             let result = f();
-            REQUEST.set(None);
+            STATE.with(|state| state.request.set(None));
             result
         }))
     }
@@ -964,10 +976,10 @@ mod tests {
             let first = trampoline_read_cookies::<RecordingSapi>();
             // SAFETY: the string stays alive until the next call on this
             // thread.
-            let first = unsafe { std::ffi::CStr::from_ptr(first) }.to_owned();
+            let first = unsafe { CStr::from_ptr(first) }.to_owned();
             let second = trampoline_read_cookies::<RecordingSapi>();
             // SAFETY: as above.
-            let second = unsafe { std::ffi::CStr::from_ptr(second) }.to_owned();
+            let second = unsafe { CStr::from_ptr(second) }.to_owned();
             (Some(first), Some(second))
         });
 
