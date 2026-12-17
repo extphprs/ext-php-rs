@@ -19,8 +19,9 @@ mod worker;
 use crate::boxed::ZBox;
 use crate::ffi::{
     _zend_file_handle__bindgen_ty_1, ZEND_RESULT_CODE_SUCCESS, php_execute_script,
-    zend_destroy_file_handle, zend_file_handle, zend_is_unwind_exit, zend_stream_init_filename,
+    zend_destroy_file_handle, zend_file_handle, zend_stream_init_filename,
 };
+use crate::php_eval::Thrown;
 use crate::types::{ZendObject, Zval};
 use crate::zend::{CatchError, CompilerGlobals, ExecutorGlobals, try_catch};
 use std::ffi::{CString, NulError, c_char};
@@ -170,13 +171,13 @@ pub fn eval(code: &str) -> Result<Zval, ScriptError> {
 
     match exec_result {
         Err(err) => Err(ScriptError::CatchError(err)),
-        Ok(code) => match ExecutorGlobals::take_exception() {
+        Ok(code) => match Thrown::pending() {
             None if code == ZEND_RESULT_CODE_SUCCESS => Ok(result),
-            // SAFETY: `take_exception` returned a live object that the box owns.
-            Some(exception) if unsafe { zend_is_unwind_exit(&raw const *exception) } => {
+            Some(Thrown::Exit) => {
+                ExecutorGlobals::clear_exception();
                 Err(ScriptError::Exit(ExecutorGlobals::get().exit_status))
             }
-            exception => Err(ScriptError::ExecuteError(exception)),
+            _ => Err(ScriptError::ExecuteError(ExecutorGlobals::take_exception())),
         },
     }
 }

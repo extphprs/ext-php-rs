@@ -189,6 +189,13 @@ if (PHP_VERSION_ID >= 80_400) {
     assert($php->getFile() === $rust->getFile(), $rust->getFile());
 }
 
+try {
+    run_throwing_embedded_code();
+    assert(false, 'the exception of the embedded code should reach the PHP caller');
+} catch (\RuntimeException $e) {
+    assert($e->getMessage() === 'from embedded code', $e->getMessage());
+}
+
 // `#[php(sensitive(...))]` marks parameters `#[\SensitiveParameter]`, so traces hide their values.
 if (PHP_VERSION_ID >= 80_200) {
     // Production php.ini drops trace arguments, which this checks.

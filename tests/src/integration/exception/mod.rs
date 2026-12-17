@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use ext_php_rs::{
     ffi,
     flags::FunctionType,
+    php_eval::{self, PhpEvalError},
     prelude::*,
     types::{ZendCallable, ZendObject, Zval},
     zend::{ExecuteData, ExecutorGlobals, ce},
@@ -181,6 +182,12 @@ pub fn throw_nul_message() {
     PhpException::from_message("before\0after".into()).throw();
 }
 
+#[php_function]
+pub fn run_throwing_embedded_code() {
+    let result = php_eval::execute("<?php throw new \\RuntimeException('from embedded code');");
+    assert!(matches!(result, Err(PhpEvalError::ExecutionFailed)));
+}
+
 pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     builder
         .class::<TestException>()
@@ -189,6 +196,7 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .class::<TestFileException>()
         .class::<TestCredentials>()
         .function(wrap_function!(throw_custom_error))
+        .function(wrap_function!(run_throwing_embedded_code))
         .function(wrap_function!(make_custom_exception))
         .function(wrap_function!(make_file_exception))
         .function(wrap_function!(throw_with_password))

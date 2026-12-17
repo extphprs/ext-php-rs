@@ -1,5 +1,7 @@
 #include "sapi.h"
 
+zend_op_array *ext_php_rs_zend_compile_string(zend_string *source, const char *filename);
+
 zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *name) {
   zend_string *source = zend_string_concat3("return ", sizeof("return ") - 1, str, strlen(str), ";", sizeof(";") - 1);
   uint32_t compiler_options = CG(compiler_options);
@@ -11,11 +13,7 @@ zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *na
 
   zend_try {
     CG(compiler_options) = ZEND_COMPILE_DEFAULT_FOR_EVAL;
-#if PHP_VERSION_ID >= 80200
-    op_array = zend_compile_string(source, name, ZEND_COMPILE_POSITION_AFTER_OPEN_TAG);
-#else
-    op_array = zend_compile_string(source, name);
-#endif
+    op_array = ext_php_rs_zend_compile_string(source, name);
     CG(compiler_options) = compiler_options;
     if (op_array) {
       EG(no_extensions) = 1;
