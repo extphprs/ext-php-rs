@@ -661,7 +661,7 @@ impl Zval {
                 unsafe { zend_is_true(ptr) }
             } else {
                 // Pre-PHP 8.4: zend_is_true takes *mut and returns c_int
-                let ptr = self as *const Self as *mut Self;
+                let ptr = std::ptr::from_ref(self).cast_mut();
                 unsafe { zend_is_true(ptr) != 0 }
             }
         }
