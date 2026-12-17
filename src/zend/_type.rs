@@ -21,6 +21,12 @@ const ITERABLE_MASK: u32 = crate::ffi::_ZEND_TYPE_ITERABLE_BIT;
 #[cfg(not(php82))]
 const ITERABLE_MASK: u32 = 1 << IS_ITERABLE;
 
+/// Bit of an arginfo type whose pointer is a C string class name.
+#[cfg(php83)]
+const LITERAL_NAME_BIT: u32 = crate::ffi::_ZEND_TYPE_LITERAL_NAME_BIT;
+#[cfg(not(php83))]
+const LITERAL_NAME_BIT: u32 = crate::ffi::_ZEND_TYPE_NAME_BIT;
+
 /// Internal Zend type.
 pub type ZendType = zend_type;
 
@@ -95,13 +101,7 @@ impl ZendType {
         if allow_null {
             flags |= _ZEND_TYPE_NULLABLE_BIT;
         }
-        cfg_if::cfg_if! {
-            if #[cfg(php83)] {
-                flags |= crate::ffi::_ZEND_TYPE_LITERAL_NAME_BIT
-            } else {
-                flags |= crate::ffi::_ZEND_TYPE_NAME_BIT
-            }
-        }
+        flags |= LITERAL_NAME_BIT;
 
         Some(Self {
             ptr: std::ffi::CString::new(class_name)
@@ -110,6 +110,20 @@ impl ZendType {
                 .cast::<c_void>(),
             type_mask: flags,
         })
+    }
+
+    /// Frees the class name of a type built by [`ZendType::empty_from_type`].
+    ///
+    /// # Safety
+    ///
+    /// `self` comes from [`ZendType::empty_from_type`], nothing else frees its
+    /// class name, and the engine no longer reads it.
+    pub(crate) unsafe fn free_class_name(&self) {
+        if self.type_mask & LITERAL_NAME_BIT != 0 && !self.ptr.is_null() {
+            // SAFETY: `empty_from_class_type` set `ptr` from `CString::into_raw`
+            // and the literal name bit, and the caller owns it.
+            drop(unsafe { std::ffi::CString::from_raw(self.ptr.cast()) });
+        }
     }
 
     /// Attempts to create a zend type for a primitive PHP type.
