@@ -1,6 +1,6 @@
 use crate::boxed::{ZBox, ZBoxable};
 use crate::convert::FromZvalMut;
-use crate::ffi::{ZEND_RESULT_CODE_SUCCESS, zend_object_iterator, zend_objects_store_del};
+use crate::ffi::{ZEND_RESULT_CODE_SUCCESS, zend_iterator_dtor, zend_object_iterator};
 use crate::flags::DataType;
 use crate::types::{ZendLong, Zval};
 use crate::zend::ExecutorGlobals;
@@ -154,20 +154,15 @@ impl<'a> IntoIterator for &'a mut ZendIterator {
     }
 }
 
-// SAFETY: `free` is `zend_iterator_dtor`
-// (https://github.com/php/php-src/blob/d7edfa9140f0b370262e0b5e115e02ffb5a079de/Zend/zend_iterators.c#L89-L96,
-// unchanged from PHP 8.1 to 8.6). A `ZBox<ZendIterator>` only comes from a
-// `get_iterator` handler, which returns an iterator the caller owns one
-// reference to.
+// SAFETY: a `ZBox<ZendIterator>` only comes from a `get_iterator` handler,
+// which returns an iterator the caller owns one reference to, and
+// `zend_iterator_dtor` releases that reference
+// (https://github.com/php/php-src/blob/d7edfa9140f0b370262e0b5e115e02ffb5a079de/Zend/zend_iterators.c#L89-L96).
 unsafe impl ZBoxable for ZendIterator {
     fn free(&mut self) {
-        self.std.gc.refcount -= 1;
-        if self.std.gc.refcount == 0 {
-            // SAFETY: the last reference is gone, and `std` is the object
-            // header the engine registered in the object store for this
-            // iterator (`zend_iterator_init`).
-            unsafe { zend_objects_store_del(&raw mut self.std) };
-        }
+        // SAFETY: `self` is an iterator the engine initialised with
+        // `zend_iterator_init`, and this `ZBox` owns one of its references.
+        unsafe { zend_iterator_dtor(self) };
     }
 }
 

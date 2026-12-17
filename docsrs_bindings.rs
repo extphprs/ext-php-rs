@@ -1385,6 +1385,9 @@ pub struct _zend_class_arrayaccess_funcs {
     pub zf_offsetunset: *mut zend_function,
 }
 pub type zend_class_arrayaccess_funcs = _zend_class_arrayaccess_funcs;
+unsafe extern "C" {
+    pub fn zend_iterator_dtor(iter: *mut zend_object_iterator);
+}
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct stat {

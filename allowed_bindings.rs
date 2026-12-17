@@ -316,6 +316,7 @@ bind! {
     zend_compiler_globals,
     sapi_module_struct,
     zend_objects_store_del,
+    zend_iterator_dtor,
     zend_hash_move_forward_ex,
     zend_hash_get_current_key_type_ex,
     zend_hash_get_current_key_zval_ex,
