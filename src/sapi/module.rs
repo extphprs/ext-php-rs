@@ -49,8 +49,14 @@ pub unsafe fn cleanup_sapi_allocations(module: *mut SapiModule) {
         for (field, own) in [
             (&raw mut (*global).name, module.name),
             (&raw mut (*global).pretty_name, module.pretty_name),
-            (&raw mut (*global).executable_location, module.executable_location),
-            (&raw mut (*global).php_ini_path_override, module.php_ini_path_override),
+            (
+                &raw mut (*global).executable_location,
+                module.executable_location,
+            ),
+            (
+                &raw mut (*global).php_ini_path_override,
+                module.php_ini_path_override,
+            ),
         ] {
             if *field == own {
                 *field = ptr::null_mut();
