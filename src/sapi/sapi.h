@@ -9,11 +9,6 @@
 #include "php_ini_builder.h"
 #endif
 
-// `ZEND_TSRMLS_CACHE_UPDATE()` writes it on Windows ZTS.
-#ifdef ZTS
-ZEND_TSRMLS_CACHE_EXTERN()
-#endif
-
 zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *name);
 
 void ext_php_rs_sapi_startup();
