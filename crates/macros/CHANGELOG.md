@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.13.3](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-derive-v0.13.2...ext-php-rs-derive-v0.13.3) - 2026-12-17
+
+### Other
+- *(macro)* Refresh the interface snapshot for inventory 0.3.27 ([#896](https://github.com/extphprs/ext-php-rs/pull/896)) (by @ptondereau) [[#896](https://github.com/extphprs/ext-php-rs/issues/896)] 
 ## [0.13.2](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-derive-v0.13.1...ext-php-rs-derive-v0.13.2) - 2026-12-13
 
 ### Fixed
