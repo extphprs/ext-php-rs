@@ -18,9 +18,8 @@ zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *na
 
 void ext_php_rs_sapi_startup();
 void ext_php_rs_sapi_shutdown();
-void ext_php_rs_sapi_per_thread_init();
+bool ext_php_rs_sapi_per_thread_init();
 void ext_php_rs_sapi_per_thread_shutdown();
 
-void ext_php_rs_worker_request_shutdown(void);
+int ext_php_rs_worker_request_shutdown(void);
 int ext_php_rs_worker_request_startup(void);
-void ext_php_rs_worker_reset_superglobals(void);

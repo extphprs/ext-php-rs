@@ -31,8 +31,7 @@ pub use crate::sapi::{
     ServerContext, ServerVarRegistrar, WorkerError, cleanup_sapi_allocations,
     ext_php_rs_eval_string, ext_php_rs_sapi_per_thread_init, ext_php_rs_sapi_per_thread_shutdown,
     ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup, ext_php_rs_worker_request_shutdown,
-    ext_php_rs_worker_request_startup, ext_php_rs_worker_reset_superglobals,
-    worker_request_shutdown, worker_request_startup, worker_reset_superglobals,
+    ext_php_rs_worker_request_startup, worker_request_shutdown, worker_request_startup,
 };
 
 /// The embed module provides a way to run php code from rust

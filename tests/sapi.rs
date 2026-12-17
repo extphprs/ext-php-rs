@@ -20,7 +20,6 @@ use ext_php_rs::sapi::{
     RequestInfo, Sapi, SapiHeader, SapiHeaders, SendHeadersResult, ServerContext,
     ServerVarRegistrar, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown,
     ext_php_rs_sapi_startup, worker_request_shutdown, worker_request_startup,
-    worker_reset_superglobals,
 };
 use ext_php_rs::types::ZendStr;
 use ext_php_rs::zend::try_catch_first;
@@ -582,9 +581,10 @@ fn test_worker_request_cycle() {
 
     let assigned = try_catch_first(|| Embed::eval("$x = 42;").ok().and_then(|z| z.long()));
 
-    worker_request_shutdown();
-    worker_request_startup().expect("worker startup failed");
-    worker_reset_superglobals();
+    // SAFETY: a request runs on this thread and no value of it is used after.
+    unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
+    // SAFETY: PHP runs on this thread and the previous request stopped.
+    unsafe { worker_request_startup() }.expect("worker startup failed");
 
     let after_cycle = try_catch_first(|| {
         Embed::eval("isset($x) ? 'exists' : 'gone';")
@@ -631,9 +631,10 @@ fn test_worker_request_cycle_does_not_leak() {
     assert_eq!(unsafe { php_request_startup() }, ZEND_RESULT_CODE_SUCCESS);
 
     let cycle = || {
-        worker_request_shutdown();
-        worker_request_startup().expect("worker startup failed");
-        worker_reset_superglobals();
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        unsafe { worker_request_startup() }.expect("worker startup failed");
     };
     let memory_usage = || {
         try_catch_first(|| {
@@ -725,9 +726,10 @@ fn test_worker_recovers_after_failed_request() {
     let mut health = Vec::new();
     for (script, request) in failing_requests {
         let _ = try_catch_first(request);
-        worker_request_shutdown();
-        worker_request_startup().expect("worker startup failed");
-        worker_reset_superglobals();
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        unsafe { worker_request_startup() }.expect("worker startup failed");
         let report = try_catch_first(|| {
             Embed::eval(WORKER_HEALTH_CHECK)
                 .ok()
@@ -799,9 +801,10 @@ fn test_full_sapi_worker_flow() {
 
         let first = greet("req1");
 
-        worker_request_shutdown();
-        worker_request_startup().expect("worker startup failed");
-        worker_reset_superglobals();
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        unsafe { worker_request_startup() }.expect("worker startup failed");
 
         let second = greet("req2");
 
