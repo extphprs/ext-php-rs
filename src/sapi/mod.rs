@@ -119,6 +119,8 @@ pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), ScriptError> {
     let exec_result = try_catch(AssertUnwindSafe(|| unsafe {
         php_execute_script(&raw mut file_handle)
     }));
+    #[cfg(not(php82))]
+    let exec_result = exec_result.map(|executed| executed != 0);
 
     unsafe { zend_destroy_file_handle(&raw mut file_handle) }
 
