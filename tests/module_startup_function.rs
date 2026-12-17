@@ -40,7 +40,10 @@ pub fn module(module: ModuleBuilder) -> ModuleBuilder {
 
 #[test]
 fn test_builder_startup_function_runs_at_minit() {
-    let mut sapi = SapiBuilder::new("startup", "Startup").build().unwrap();
+    let mut sapi = SapiBuilder::new("startup", "Startup")
+        .php_ini_ignore(1)
+        .build()
+        .unwrap();
     let sapi = &raw mut sapi;
 
     unsafe {

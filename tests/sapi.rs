@@ -87,7 +87,7 @@ fn test_sapi() {
     let mut builder = SapiBuilder::new("test", "Test");
     builder = builder.ub_write_function(output_tester);
 
-    let mut sapi = builder.build().unwrap();
+    let mut sapi = builder.php_ini_ignore(1).build().unwrap();
     let sapi = &raw mut sapi;
     let module = get_module();
 
@@ -229,7 +229,7 @@ fn test_sapi_multithread() {
     let mut builder = SapiBuilder::new("test-mt", "Test Multi-threaded");
     builder = builder.ub_write_function(output_tester);
 
-    let mut sapi = builder.build().unwrap();
+    let mut sapi = builder.php_ini_ignore(1).build().unwrap();
     let sapi = &raw mut sapi;
     let module = get_module();
 
@@ -399,7 +399,7 @@ fn test_php_thread_guard_drop() {
 
     let mut builder = SapiBuilder::new("test-guard", "Test Guard");
     builder = builder.ub_write_function(output_tester);
-    let mut sapi = builder.build().unwrap();
+    let mut sapi = builder.php_ini_ignore(1).build().unwrap();
     let sapi = &raw mut sapi;
     let module = get_module();
 
@@ -456,7 +456,7 @@ fn test_server_var_registrar() {
         .ub_write_function(output_tester)
         .register_server_variables_function(register_vars);
 
-    let mut sapi = builder.build().unwrap();
+    let mut sapi = builder.php_ini_ignore(1).build().unwrap();
     let sapi = &raw mut sapi;
     let module = get_module();
 
@@ -511,6 +511,7 @@ fn test_sapi_trait_lifecycle() {
         .unwrap_or_else(PoisonError::into_inner);
 
     let mut sapi = TestSapi::build_module().unwrap();
+    sapi.php_ini_ignore = 1;
     let sapi = &raw mut sapi;
     let module = get_module();
 
@@ -565,7 +566,7 @@ fn test_worker_request_cycle() {
 
     let mut builder = SapiBuilder::new("test-worker", "Test Worker");
     builder = builder.ub_write_function(output_tester);
-    let mut sapi = builder.build().unwrap();
+    let mut sapi = builder.php_ini_ignore(1).build().unwrap();
     let sapi = &raw mut sapi;
     let module = get_module();
 
@@ -618,6 +619,7 @@ fn test_worker_request_cycle_does_not_leak() {
 
     let mut sapi = SapiBuilder::new("test-worker", "Test Worker")
         .ub_write_function(output_tester)
+        .php_ini_ignore(1)
         .build()
         .unwrap();
     let sapi = &raw mut sapi;
@@ -680,6 +682,7 @@ fn test_worker_recovers_after_failed_request() {
 
     let mut sapi = SapiBuilder::new("test-worker", "Test Worker")
         .ub_write_function(output_tester)
+        .php_ini_ignore(1)
         .build()
         .unwrap();
     let sapi = &raw mut sapi;
@@ -753,6 +756,7 @@ fn test_full_sapi_worker_flow() {
         .unwrap_or_else(PoisonError::into_inner);
 
     let mut sapi = TestSapi::build_module().unwrap();
+    sapi.php_ini_ignore = 1;
     let sapi = &raw mut sapi;
     let module = get_module();
 
@@ -835,6 +839,7 @@ fn test_sapi_trait_captures_headers() {
         .unwrap_or_else(PoisonError::into_inner);
 
     let mut sapi = TestSapi::build_module().unwrap();
+    sapi.php_ini_ignore = 1;
     let sapi = &raw mut sapi;
     let module = get_module();
 
