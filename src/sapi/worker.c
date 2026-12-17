@@ -17,6 +17,21 @@ static bool ext_php_rs_worker_needs_restart(void) {
   return CG(unclean_shutdown);
 }
 
+static bool ext_php_rs_worker_output_handler(zval *handler) {
+#if PHP_VERSION_ID >= 80600
+  if (!PG(output_handler)) {
+    return false;
+  }
+  ZVAL_STR(handler, zend_string_dup(PG(output_handler), false));
+#else
+  if (!PG(output_handler) || !PG(output_handler)[0]) {
+    return false;
+  }
+  ZVAL_STRING(handler, PG(output_handler));
+#endif
+  return true;
+}
+
 int ext_php_rs_worker_request_shutdown(void) {
   if (EG(current_execute_data)) {
     return EXT_PHP_RS_WORKER_EXECUTION_ACTIVE;
@@ -53,6 +68,19 @@ int ext_php_rs_worker_request_startup(void) {
     zend_set_timeout(EG(timeout_seconds), 1);
   } else {
     zend_set_timeout(PG(max_input_time), 1);
+  }
+  if (PG(expose_php) && !SG(headers_sent)) {
+    sapi_add_header(SAPI_PHP_VERSION_HEADER, sizeof(SAPI_PHP_VERSION_HEADER) - 1, 1);
+  }
+  zval handler;
+  if (ext_php_rs_worker_output_handler(&handler)) {
+    php_output_start_user(&handler, 0, PHP_OUTPUT_HANDLER_STDFLAGS);
+    zval_ptr_dtor(&handler);
+  } else if (PG(output_buffering)) {
+    php_output_start_user(NULL, PG(output_buffering) > 1 ? PG(output_buffering) : 0,
+                          PHP_OUTPUT_HANDLER_STDFLAGS);
+  } else if (PG(implicit_flush)) {
+    php_output_set_implicit_flush(1);
   }
   zend_activate_auto_globals();
   zend_auto_global *auto_global;

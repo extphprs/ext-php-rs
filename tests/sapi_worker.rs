@@ -6,7 +6,7 @@
 use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::ffi::{
     ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_register_variable,
-    php_request_shutdown, php_request_startup, sapi_shutdown, sapi_startup,
+    php_request_shutdown, php_request_startup, sapi_header_struct, sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::sapi::{
@@ -16,7 +16,7 @@ use ext_php_rs::sapi::{
 };
 use ext_php_rs::types::Zval;
 use ext_php_rs::zend::{ExecutorGlobals, ProcessGlobals, try_catch_first};
-use std::ffi::{CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 static SAPI_TEST_MUTEX: Mutex<()> = Mutex::new(());
 static OUTPUT: Mutex<String> = Mutex::new(String::new());
 static REQUEST_NUMBER: AtomicU32 = AtomicU32::new(0);
+static HEADERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static FLUSHES: AtomicU32 = AtomicU32::new(0);
 
 extern "C" fn capture_output(str: *const c_char, str_length: usize) -> usize {
     if str.is_null() || str_length == 0 {
@@ -38,6 +40,26 @@ extern "C" fn capture_output(str: *const c_char, str_length: usize) -> usize {
         .unwrap_or_else(PoisonError::into_inner)
         .push_str(&String::from_utf8_lossy(bytes));
     str_length
+}
+
+extern "C" fn capture_header(header: *mut sapi_header_struct, _server_context: *mut c_void) {
+    // SAFETY: PHP passes null or a header of the live `SG(sapi_headers)` list,
+    // whose `header` holds `header_len` bytes, for the duration of the call.
+    // https://github.com/php/php-src/blob/d7edfa9140f/main/SAPI.c#L916-L931
+    let Some(header) = (unsafe { header.as_ref() }) else {
+        return;
+    };
+    // SAFETY: see above.
+    let bytes =
+        unsafe { std::slice::from_raw_parts(header.header.cast::<u8>(), header.header_len) };
+    HEADERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(String::from_utf8_lossy(bytes).into_owned());
+}
+
+extern "C" fn count_flush(_server_context: *mut c_void) {
+    FLUSHES.fetch_add(1, Ordering::SeqCst);
 }
 
 extern "C" fn register_request_number(vars: *mut Zval) {
@@ -56,9 +78,16 @@ pub fn shutdown_from_php() -> String {
     }
 }
 
+#[php_function]
+pub fn upper_output(buffer: &str, _phase: i64) -> String {
+    buffer.to_uppercase()
+}
+
 #[php_module]
 pub fn module(module: ModuleBuilder) -> ModuleBuilder {
-    module.function(wrap_function!(shutdown_from_php))
+    module
+        .function(wrap_function!(shutdown_from_php))
+        .function(wrap_function!(upper_output))
 }
 
 fn output() -> String {
@@ -68,20 +97,45 @@ fn output() -> String {
         .clone()
 }
 
-fn with_php<R>(f: impl FnOnce() -> R) -> R {
-    run_php(f, || ()).0
+fn clear_output() {
+    OUTPUT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
 }
 
-fn run_php<R, T>(f: impl FnOnce() -> R, after_teardown: impl FnOnce() -> T) -> (R, T) {
+fn headers() -> Vec<String> {
+    HEADERS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+fn with_php<R>(f: impl FnOnce() -> R) -> R {
+    run_php(None, f, || ()).0
+}
+
+fn with_php_ini<R>(ini: &'static CStr, f: impl FnOnce() -> R) -> R {
+    run_php(Some(ini), f, || ()).0
+}
+
+fn run_php<R, T>(
+    ini: Option<&'static CStr>,
+    f: impl FnOnce() -> R,
+    after_teardown: impl FnOnce() -> T,
+) -> (R, T) {
     let _guard = SAPI_TEST_MUTEX
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    OUTPUT
+    clear_output();
+    HEADERS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clear();
     let builder = SapiBuilder::new("test-worker", "Test Worker")
         .ub_write_function(capture_output)
+        .send_header_function(capture_header)
+        .flush_function(count_flush)
         .register_server_variables_function(register_request_number);
     let mut sapi = builder.build().unwrap();
     let sapi = &raw mut sapi;
@@ -90,6 +144,9 @@ fn run_php<R, T>(f: impl FnOnce() -> R, after_teardown: impl FnOnce() -> T) -> (
     unsafe {
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
+        if let Some(ini) = ini {
+            (*sapi).ini_entries = ini.as_ptr().cast_mut();
+        }
         php_module_startup(sapi, get_module());
         assert_eq!(php_request_startup(), ZEND_RESULT_CODE_SUCCESS);
     }
@@ -337,6 +394,7 @@ fn run_script_accepts_a_non_utf8_path() {
 #[test]
 fn cleanup_clears_the_global_sapi_name() {
     let ((), name) = run_php(
+        None,
         || (),
         // SAFETY: PHP is stopped and the mutex is held, so nothing writes the
         // global `sapi_module` during the read.
@@ -344,4 +402,58 @@ fn cleanup_clears_the_global_sapi_name() {
     );
 
     assert!(name.is_null());
+}
+
+#[test]
+fn worker_request_starts_the_output_buffer() {
+    let levels = with_php_ini(c"output_buffering=4096", || {
+        let first = eval_long("ob_get_level()");
+        cycle();
+        (first, eval_long("ob_get_level()"))
+    });
+
+    assert_eq!(levels, (Some(1), Some(1)));
+}
+
+#[test]
+fn worker_request_starts_the_output_handler() {
+    let output = with_php_ini(c"output_handler=upper_output\noutput_buffering=0", || {
+        cycle();
+        clear_output();
+        eval_long("print 'b'");
+        cycle();
+        output()
+    });
+
+    assert_eq!(output, "B");
+}
+
+#[test]
+fn worker_request_sets_implicit_flush() {
+    let flushes = with_php_ini(c"implicit_flush=1\noutput_buffering=0", || {
+        cycle();
+        FLUSHES.store(0, Ordering::SeqCst);
+        eval_long("print 'b'");
+        FLUSHES.load(Ordering::SeqCst)
+    });
+
+    assert!(flushes > 0);
+}
+
+#[test]
+fn worker_request_sends_the_php_version_header() {
+    let headers = with_php_ini(c"expose_php=1\noutput_buffering=0", || {
+        cycle();
+        HEADERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        eval_long("print 'b'");
+        headers()
+    });
+
+    assert!(
+        headers.iter().any(|h| h.starts_with("X-Powered-By: PHP/")),
+        "{headers:?}"
+    );
 }
