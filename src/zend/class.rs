@@ -135,20 +135,24 @@ impl ClassEntry {
     /// Returns [`None`] if there is no associated iterator for the class.
     ///
     /// Takes `zval` by mutable reference because the Zend `get_iterator` handler
-    /// may mutate the object it is called on, and the returned iterator aliases
-    /// it for `'a`.
+    /// may mutate the object it is called on. The returned iterator holds its
+    /// own reference to the object and is released when dropped.
     #[must_use]
-    pub fn get_iterator<'a>(
-        &self,
-        zval: &'a mut Zval,
-        by_ref: bool,
-    ) -> Option<&'a mut ZendIterator> {
+    pub fn get_iterator(&self, zval: &mut Zval, by_ref: bool) -> Option<ZBox<ZendIterator>> {
         let ptr: *const Self = self;
         let zval_ptr: *mut Zval = zval;
 
         let iterator = unsafe { (*ptr).get_iterator?(ptr.cast_mut(), zval_ptr, i32::from(by_ref)) };
 
-        unsafe { iterator.as_mut() }
+        if iterator.is_null() {
+            return None;
+        }
+
+        // SAFETY: a `get_iterator` handler returns a new iterator whose only
+        // reference the caller owns: `zend_iterator_init` sets its refcount to
+        // 1 (`zend_object_std_init`, Zend/zend_objects.c:31), and every engine
+        // caller releases it with `zend_iterator_dtor`.
+        Some(unsafe { ZBox::from_raw(iterator) })
     }
 
     /// Gets the name of the class.
