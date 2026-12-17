@@ -7,10 +7,12 @@ use std::{
     panic::AssertUnwindSafe,
     ptr,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicPtr, Ordering},
     },
 };
+
+use parking_lot::RwLock;
 
 use crate::{
     error::{Error, Result},
@@ -42,13 +44,13 @@ impl fmt::Debug for ActivateCallback {
     }
 }
 
-static CALLBACK: OnceLock<ActivateCallback> = OnceLock::new();
+static CALLBACK: RwLock<Option<Arc<ActivateCallback>>> = RwLock::new(None);
 static USER_SHUTDOWN: OnceLock<Shutdown> = OnceLock::new();
 static PREVIOUS: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 
 pub(crate) fn set_callback(callback: Option<ActivateCallback>) {
     if let Some(callback) = callback {
-        let _ = CALLBACK.set(callback);
+        *CALLBACK.write() = Some(Arc::new(callback));
     }
 }
 
@@ -65,7 +67,7 @@ pub(crate) fn set_callback(callback: Option<ActivateCallback>) {
 /// If `EG(current_module)` is null, that is when the caller is not the MINIT
 /// that `zend_startup_module_ex` runs.
 pub(crate) unsafe fn install(ty: c_int) -> Result<()> {
-    if CALLBACK.get().is_none() {
+    if CALLBACK.read().is_none() {
         return Ok(());
     }
     if ty == MODULE_TEMPORARY.cast_signed() {
@@ -91,10 +93,18 @@ pub(crate) unsafe fn install(ty: c_int) -> Result<()> {
     }
 
     let ours: Activate = activate;
-    let mut module = SapiModule::get_mut();
+    // SAFETY: this function's contract restricts it to MINIT with no request
+    // on another thread, which is the contract of `get_mut`. The guard drops
+    // before this function returns.
+    let mut module = unsafe { SapiModule::get_mut() };
+    if module
+        .activate
+        .is_some_and(|current| ptr::fn_addr_eq(current, ours))
+    {
+        return Ok(());
+    }
     let previous = module
         .activate
-        .filter(|&previous| !ptr::fn_addr_eq(previous, ours))
         .map_or(ptr::null_mut(), |previous| previous as *mut ());
     PREVIOUS.store(previous, Ordering::Release);
     module.activate = Some(ours);
@@ -110,7 +120,10 @@ pub(crate) unsafe fn install(ty: c_int) -> Result<()> {
 /// Call it only from MSHUTDOWN, after the last request.
 unsafe fn uninstall() {
     let ours: Activate = activate;
-    let mut module = SapiModule::get_mut();
+    // SAFETY: this function's contract restricts it to MSHUTDOWN after the
+    // last request, which is the contract of `get_mut`. The guard drops before
+    // this function returns.
+    let mut module = unsafe { SapiModule::get_mut() };
     if module
         .activate
         .is_some_and(|current| ptr::fn_addr_eq(current, ours))
@@ -140,7 +153,7 @@ pub(crate) fn sapi_globals_borrowed_mut() -> bool {
 unsafe extern "C" fn activate() -> c_int {
     // SAFETY: `sapi_activate` would call the previous handler the same way.
     let result = previous().map_or(ZEND_RESULT_CODE_SUCCESS, |previous| unsafe { previous() });
-    let Some(callback) = CALLBACK.get() else {
+    let Some(callback) = CALLBACK.read().clone() else {
         return result;
     };
     if sapi_globals_borrowed_mut() {
@@ -152,8 +165,9 @@ unsafe extern "C" fn activate() -> c_int {
     // strings that the SAPI keeps until the request ends.
     let info = unsafe { (*ext_php_rs_sapi_globals()).request_info };
     if let Err(CatchError::Bailout) = try_catch(AssertUnwindSafe(|| (callback.0)(&info))) {
-        // SAFETY: this frame holds only `Copy` values, so the jump skips no
-        // destructor. The request startup of PHP and FrankenPHP calls
+        drop(callback);
+        // SAFETY: `callback` is dropped above and the rest of this frame holds
+        // only `Copy` values, so the jump skips no destructor. The request startup of PHP and FrankenPHP calls
         // `sapi_activate` inside a `zend_try`. Without one, the engine ends
         // the process, as for any other bailout at this point.
         unsafe { bailout() }
@@ -208,6 +222,62 @@ mod tests {
         });
 
         assert!(!chained_to_itself);
+    }
+
+    unsafe extern "C" fn sapi_own_activate() -> c_int {
+        ZEND_RESULT_CODE_SUCCESS
+    }
+
+    #[test]
+    fn second_install_keeps_the_sapi_handler() {
+        let kept = Embed::run(|| {
+            set_callback(Some(ActivateCallback::new(|_| {})));
+            let own: Activate = sapi_own_activate;
+            // SAFETY: `Embed::run` holds the lock that every embed test takes,
+            // so no request runs on another thread until the handler is put back.
+            let saved = unsafe { SapiModule::get_mut() }.activate.replace(own);
+            // SAFETY: all-zero is an entry without functions.
+            let mut entry: ModuleEntry = unsafe { mem::zeroed() };
+            let current = mem::replace(
+                &mut ExecutorGlobals::get_mut().current_module,
+                &raw mut entry,
+            );
+            // SAFETY: see above.
+            unsafe {
+                install(MODULE_PERSISTENT.cast_signed()).expect("first install failed");
+                install(MODULE_PERSISTENT.cast_signed()).expect("second install failed");
+            }
+            ExecutorGlobals::get_mut().current_module = current;
+            let kept = previous().is_some_and(|previous| ptr::fn_addr_eq(previous, own));
+            // SAFETY: see above.
+            unsafe { uninstall() };
+            // SAFETY: see above.
+            unsafe { SapiModule::get_mut() }.activate = saved;
+            kept
+        });
+
+        assert!(kept);
+    }
+
+    #[test]
+    fn last_callback_wins() {
+        use std::sync::atomic::AtomicU8;
+        static RAN: AtomicU8 = AtomicU8::new(0);
+
+        let ran = Embed::run(|| {
+            set_callback(Some(ActivateCallback::new(|_| {
+                RAN.store(1, Ordering::SeqCst);
+            })));
+            set_callback(Some(ActivateCallback::new(|_| {
+                RAN.store(2, Ordering::SeqCst);
+            })));
+            // SAFETY: `Embed::run` runs inside a request, so the SAPI globals
+            // that `activate` reads are live, and no guard on them is alive.
+            unsafe { activate() };
+            RAN.load(Ordering::SeqCst)
+        });
+
+        assert_eq!(ran, 2);
     }
 
     #[test]
