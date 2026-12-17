@@ -186,16 +186,19 @@ fn with_php_module<R>(
 
 fn plain_request<R>(f: impl FnOnce() -> R) -> Option<R> {
     // SAFETY: `with_php` started PHP on this thread and no request runs.
-    if unsafe { php_request_startup() } != ZEND_RESULT_CODE_SUCCESS {
-        return None;
-    }
-    let result = try_catch(AssertUnwindSafe(|| {
-        Embed::eval("(function () { while (ob_get_level()) { ob_end_flush(); } })()")
-            .expect("output buffers are flushed");
-        f()
-    }))
-    .ok();
-    // SAFETY: the request above started on this thread.
+    let started = unsafe { php_request_startup() } == ZEND_RESULT_CODE_SUCCESS;
+    let result = started
+        .then(|| {
+            try_catch(AssertUnwindSafe(|| {
+                Embed::eval("(function () { while (ob_get_level()) { ob_end_flush(); } })()")
+                    .expect("output buffers are flushed");
+                f()
+            }))
+            .ok()
+        })
+        .flatten();
+    // SAFETY: `php_request_startup` ran above on this thread. A failed
+    // startup needs the shutdown too: it frees what the startup allocated.
     unsafe { php_request_shutdown(std::ptr::null_mut()) };
     result
 }
