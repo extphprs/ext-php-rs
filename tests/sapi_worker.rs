@@ -209,7 +209,8 @@ fn run_php<R, T>(
         .ub_write_function(capture_output)
         .send_header_function(capture_header)
         .flush_function(count_flush)
-        .register_server_variables_function(register_request_number);
+        .register_server_variables_function(register_request_number)
+        .php_ini_ignore(1);
     let mut sapi = builder.build().unwrap();
     let sapi = &raw mut sapi;
     // SAFETY: one SAPI at a time under the mutex, started and stopped in
@@ -323,6 +324,7 @@ fn with_worker_sapi<R>(f: impl FnOnce() -> R) -> R {
     // SAFETY: one SAPI at a time under the mutex, started and stopped in
     // order on this thread, and freed after `sapi_shutdown`.
     unsafe {
+        (*sapi).php_ini_ignore = 1;
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
         (*sapi).ini_entries = c"output_buffering=4096".as_ptr().cast_mut();
@@ -609,8 +611,8 @@ fn worker_cycle_resets_the_connection_status() {
 
 #[test]
 fn worker_cycle_refreshes_server_for_compiled_code() {
+    REQUEST_NUMBER.store(1, Ordering::SeqCst);
     let (first, second) = with_php(|| {
-        REQUEST_NUMBER.store(1, Ordering::SeqCst);
         let first = eval_long(
             "(function () { $GLOBALS['f'] = fn () => (int) $_SERVER['REQUEST_NUMBER']; return $GLOBALS['f'](); })()",
         );

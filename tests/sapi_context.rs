@@ -148,10 +148,14 @@ unsafe extern "C" fn reject_filter(
 }
 
 fn with_php<R>(f: impl FnOnce() -> R) -> R {
-    with_php_module(|| {}, f)
+    with_php_module(None, || {}, f)
 }
 
-fn with_php_module<R>(configure: impl FnOnce(), f: impl FnOnce() -> R) -> R {
+fn with_php_module<R>(
+    ini: Option<&'static CStr>,
+    configure: impl FnOnce(),
+    f: impl FnOnce() -> R,
+) -> R {
     let _guard = SAPI_TEST_MUTEX
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
@@ -160,8 +164,12 @@ fn with_php_module<R>(configure: impl FnOnce(), f: impl FnOnce() -> R) -> R {
     // SAFETY: `sapi` is a module from `SapiBuilder` that lives until the
     // cleanup below, and the mutex keeps every other SAPI test off PHP.
     unsafe {
+        (*sapi).php_ini_ignore = 1;
         ext_php_rs_sapi_startup();
         sapi_startup(sapi);
+        if let Some(ini) = ini {
+            (*sapi).ini_entries = ini.as_ptr().cast_mut();
+        }
         php_module_startup(sapi, get_module());
     }
     configure();
@@ -235,6 +243,7 @@ fn registered_server_variables_go_through_the_input_filter() {
     let mut ctx = Ctx::default();
 
     let seen = with_php_module(
+        None,
         || {
             // SAFETY: the module started on this thread, no request runs, the
             // mutex keeps other threads away from PHP, and no Rust reference
@@ -446,6 +455,30 @@ fn a_bailout_in_a_callback_leaves_the_next_request_working() {
     });
 
     assert_eq!(bailed_out, Some(true));
+    assert_eq!(failing.registered.len(), 3);
+    assert_eq!(ok, Some(true));
+    assert_eq!(next.output, b"ok");
+}
+
+#[test]
+fn a_bailout_while_the_request_starts_leaves_the_next_request_working() {
+    let mut failing = Ctx {
+        bail_out: true,
+        ..Ctx::default()
+    };
+    let mut next = Ctx::default();
+
+    let (failed, ok) = with_php_module(
+        Some(c"auto_globals_jit=0"),
+        || {},
+        || {
+            let failed = request(&mut failing, || ());
+            let ok = request(&mut next, || Embed::eval("print 'ok'").is_ok());
+            (failed, ok)
+        },
+    );
+
+    assert_eq!(failed, None);
     assert_eq!(failing.registered.len(), 3);
     assert_eq!(ok, Some(true));
     assert_eq!(next.output, b"ok");
