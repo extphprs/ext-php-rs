@@ -327,6 +327,34 @@ fn credentials_do_not_outlive_a_scope_that_starts_no_request() {
 }
 
 #[test]
+fn credentials_reach_only_the_first_request_of_a_scope() {
+    let mut ctx = Ctx {
+        auth: Some(("alice", "secret")),
+        ..Ctx::default()
+    };
+    let user = || eval_string("$_SERVER['PHP_AUTH_USER'] ?? 'none'");
+
+    let seen = with_php(|| {
+        // SAFETY: `with_php` runs the module of `RecordingSapi` on this
+        // thread, no request runs, and `plain_request` shuts both down.
+        let in_scope = unsafe {
+            RecordingSapi::run_request(&mut ctx, || (plain_request(user), plain_request(user)))
+        };
+        let after = plain_request(user);
+        (in_scope.0.flatten(), in_scope.1.flatten(), after.flatten())
+    });
+
+    assert_eq!(
+        seen,
+        (
+            Some("alice".into()),
+            Some("none".into()),
+            Some("none".into())
+        )
+    );
+}
+
+#[test]
 fn run_request_refuses_a_live_sapi_globals_guard() {
     let mut ctx = Ctx::default();
 

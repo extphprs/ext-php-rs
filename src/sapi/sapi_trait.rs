@@ -441,11 +441,13 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
     STATE.with(|state| state.request.set(None));
     // SAFETY: as above. No guard was alive before `f` (checked above), and by
     // the contract of `run_request` none that `f` took is alive now, so no
-    // Rust reference to the globals exists. The fields that pointed to the strings of this frame
-    // are nulled before the strings drop. `auth_user` and `auth_password` are
-    // null if a request of `f` freed them at its shutdown. Otherwise they hold
-    // strings from the Zend allocator, which the engine only frees in
-    // `sapi_deactivate_module`, so this frees each one once and nulls it:
+    // Rust reference to the globals exists. The fields that pointed to the
+    // strings of this frame are nulled before the strings drop. `auth_user`
+    // and `auth_password` are null if a request of `f` freed them at its
+    // shutdown, because `trampoline_deactivate` nulls them on every PHP
+    // version. Otherwise they hold strings from the Zend allocator, which the
+    // engine only frees in `sapi_deactivate_module`, so this frees each one
+    // once and nulls it:
     // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L488-L495
     unsafe {
         let globals = ext_php_rs_sapi_globals();
@@ -541,8 +543,19 @@ extern "C" fn trampoline_deactivate() -> c_int {
     }
     // SAFETY: PHP calls `deactivate` from `sapi_deactivate_module` on this
     // thread, so the SAPI globals are live, and no Rust reference to them is
-    // alive (checked above). The write goes through a place expression.
-    unsafe { (*ext_php_rs_sapi_globals()).request_info.cookie_data = ptr::null_mut() };
+    // alive (checked above). The writes go through place expressions.
+    // `sapi_deactivate_module` `efree`s the credentials just before this call,
+    // and PHP 8.1, 8.2 before 8.2.25 and 8.3 before 8.3.13 leave the pointers
+    // dangling. Nulling them here keeps a later request or `run_request_scope`
+    // from freeing them again:
+    // https://github.com/php/php-src/blob/php-8.1.34/main/SAPI.c#L508-L526
+    unsafe {
+        let request_info = &raw mut (*ext_php_rs_sapi_globals()).request_info;
+        (*request_info).cookie_data = ptr::null_mut();
+        (*request_info).auth_user = ptr::null_mut();
+        (*request_info).auth_password = ptr::null_mut();
+        (*request_info).auth_digest = ptr::null_mut();
+    }
     STATE.with(|state| state.cookies.take());
     ZEND_RESULT_CODE_SUCCESS
 }
