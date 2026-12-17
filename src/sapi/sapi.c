@@ -67,14 +67,14 @@ void ext_php_rs_sapi_startup() {
   zend_signal_startup();
 }
 
-SAPI_API void ext_php_rs_sapi_shutdown() {
+void ext_php_rs_sapi_shutdown() {
   #ifdef ZTS
     ext_php_rs_tsrm_shut_down = true;
     tsrm_shutdown();
   #endif
 }
 
-SAPI_API bool ext_php_rs_sapi_per_thread_init() {
+bool ext_php_rs_sapi_per_thread_init() {
   #ifdef ZTS
     if (tsrm_is_main_thread() || tsrm_get_ls_cache() != NULL) {
       return false;
@@ -89,7 +89,7 @@ SAPI_API bool ext_php_rs_sapi_per_thread_init() {
   #endif
 }
 
-SAPI_API void ext_php_rs_sapi_per_thread_shutdown() {
+void ext_php_rs_sapi_per_thread_shutdown() {
   #ifdef ZTS
     if (!ext_php_rs_tsrm_shut_down) {
       ts_free_thread();
