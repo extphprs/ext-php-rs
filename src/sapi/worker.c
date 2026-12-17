@@ -95,7 +95,7 @@ int ext_php_rs_worker_request_startup(void) {
   zend_activate_auto_globals();
   zend_auto_global *auto_global;
   ZEND_HASH_FOREACH_PTR(CG(auto_globals), auto_global) {
-    if (auto_global->jit && auto_global->armed && auto_global->auto_global_callback) {
+    if (auto_global->jit) {
       auto_global->armed = auto_global->auto_global_callback(auto_global->name);
     }
   } ZEND_HASH_FOREACH_END();
