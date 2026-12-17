@@ -83,6 +83,13 @@ After one of these errors, `worker_request_shutdown()` calls
 `php_request_startup()`. The engine removes all the classes and functions that
 the PHP scripts declared. You do not have to change the worker loop.
 
+If PHP cannot start the request, `worker_request_startup()` stops the part of
+the request that started. An example is a bailout in a SAPI callback. The
+function then returns `WorkerError::StartupFailed`, and no request runs.
+
+For the next request, call `worker_request_startup()` again. To stop the
+worker, do not call `php_request_shutdown()`.
+
 ## ZTS and `PhpThreadGuard`
 
 When PHP is compiled with ZTS (Zend Thread Safety), each OS thread needs its

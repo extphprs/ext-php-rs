@@ -15,9 +15,11 @@ use ext_php_rs::sapi::{
     worker_request_shutdown, worker_request_startup,
 };
 use ext_php_rs::types::Zval;
-use ext_php_rs::zend::{ExecutorGlobals, ProcessGlobals, SapiGlobals, try_catch, try_catch_first};
+use ext_php_rs::zend::{
+    ExecutorGlobals, ProcessGlobals, SapiGlobals, bailout, try_catch, try_catch_first,
+};
 use std::ffi::{CStr, c_char, c_void};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -26,6 +28,7 @@ static OUTPUT: Mutex<String> = Mutex::new(String::new());
 static REQUEST_NUMBER: AtomicU32 = AtomicU32::new(0);
 static HEADERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static FLUSHES: AtomicU32 = AtomicU32::new(0);
+static FAIL_REGISTRATION: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn capture_output(str: *const c_char, str_length: usize) -> usize {
     if str.is_null() || str_length == 0 {
@@ -63,6 +66,11 @@ extern "C" fn count_flush(_server_context: *mut c_void) {
 }
 
 extern "C" fn register_request_number(vars: *mut Zval) {
+    if FAIL_REGISTRATION.load(Ordering::SeqCst) {
+        // SAFETY: PHP calls this callback while a request starts, inside a
+        // `zend_try`, and this frame owns no value with a destructor.
+        unsafe { bailout() };
+    }
     // SAFETY: PHP passes the live `$_SERVER` array to this callback, and the
     // registrar does not outlive the call.
     let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
@@ -201,6 +209,7 @@ fn run_php<R, T>(
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     clear_output();
+    FAIL_REGISTRATION.store(false, Ordering::SeqCst);
     HEADERS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -374,9 +383,7 @@ fn run_request_gives_each_worker_request_its_context() {
         // SAFETY: as above.
         let end = unsafe {
             WorkerSapi::run_request(&mut last, || {
-                let started = worker_request_startup();
-                php_request_shutdown(std::ptr::null_mut());
-                started
+                worker_request_startup().map(|()| php_request_shutdown(std::ptr::null_mut()))
             })
         };
         (full, worker, end)
@@ -623,6 +630,53 @@ fn worker_cycle_refreshes_server_for_compiled_code() {
 
     assert_eq!(first, Some(1));
     assert_eq!(second, Some(2));
+}
+
+fn restart_with_a_failing_registration() -> (Result<(), WorkerError>, Option<i64>) {
+    // SAFETY: a request runs on this thread and no value of it is used after.
+    unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
+    FAIL_REGISTRATION.store(true, Ordering::SeqCst);
+    // SAFETY: PHP runs on this thread and the previous request stopped.
+    let failed = unsafe { worker_request_startup() };
+    FAIL_REGISTRATION.store(false, Ordering::SeqCst);
+    // SAFETY: PHP runs on this thread and the failed startup stopped its
+    // request.
+    unsafe { worker_request_startup() }.expect("worker startup failed");
+    let next = eval_long("register_shutdown_function(function () { echo 'S'; }) ?? 1");
+    (failed, next)
+}
+
+#[test]
+fn a_bailout_while_the_worker_request_starts_leaves_the_next_request_working() {
+    let ((failed, next), output) = run_php(None, restart_with_a_failing_registration, output);
+
+    assert!(
+        matches!(failed, Err(WorkerError::StartupFailed)),
+        "{failed:?}"
+    );
+    assert_eq!(next, Some(1));
+    assert_eq!(output, "S");
+}
+
+#[test]
+fn a_bailout_while_the_worker_request_restarts_leaves_the_next_request_working() {
+    let ((failed, next), output) = run_php(
+        Some(c"auto_globals_jit=0"),
+        || {
+            // SAFETY: `try_catch_first` runs the closure inside a `zend_try`,
+            // and the closure owns no value with a destructor.
+            let _ = try_catch_first(|| unsafe { bailout() });
+            restart_with_a_failing_registration()
+        },
+        output,
+    );
+
+    assert!(
+        matches!(failed, Err(WorkerError::StartupFailed)),
+        "{failed:?}"
+    );
+    assert_eq!(next, Some(1));
+    assert_eq!(output, "S");
 }
 
 #[test]

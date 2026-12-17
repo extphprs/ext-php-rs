@@ -63,13 +63,7 @@ int ext_php_rs_worker_request_shutdown(void) {
   return SUCCESS;
 }
 
-int ext_php_rs_worker_request_startup(void) {
-  if (EG(current_execute_data)) {
-    return EXT_PHP_RS_WORKER_EXECUTION_ACTIVE;
-  }
-  if (EG(flags) & EG_FLAGS_IN_SHUTDOWN) {
-    return php_request_startup();
-  }
+static void ext_php_rs_worker_activate(void) {
   PG(header_is_being_sent) = 0;
   PG(connection_status) = PHP_CONNECTION_NORMAL;
   php_output_activate();
@@ -99,5 +93,26 @@ int ext_php_rs_worker_request_startup(void) {
       auto_global->armed = auto_global->auto_global_callback(auto_global->name);
     }
   } ZEND_HASH_FOREACH_END();
-  return SUCCESS;
+}
+
+int ext_php_rs_worker_request_startup(void) {
+  if (EG(current_execute_data)) {
+    return EXT_PHP_RS_WORKER_EXECUTION_ACTIVE;
+  }
+  zend_result result = SUCCESS;
+  if (EG(flags) & EG_FLAGS_IN_SHUTDOWN) {
+    result = php_request_startup();
+  } else {
+    zend_try {
+      ext_php_rs_worker_activate();
+    } zend_catch {
+      result = FAILURE;
+    } zend_end_try();
+  }
+  /* A failed startup leaves a part of the request alive, which only
+   * php_request_shutdown() frees. */
+  if (result == FAILURE) {
+    php_request_shutdown(NULL);
+  }
+  return result;
 }

@@ -14,7 +14,9 @@ thread_local! {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum WorkerError {
-    /// `worker_request_startup` returned a non-SUCCESS code.
+    /// PHP could not start the request, for example after a bailout in a
+    /// SAPI callback. No request runs: the next call to
+    /// `worker_request_startup` starts a full request.
     #[error("worker request startup failed")]
     StartupFailed,
     /// A PHP function is running on this thread, for example when PHP calls
@@ -88,9 +90,13 @@ pub unsafe fn worker_request_shutdown() -> Result<(), WorkerError> {
 /// `$_ENV`, `$_FILES`) for the new request. After a full
 /// `php_request_shutdown()`, the function calls `php_request_startup()`.
 ///
+/// If the start fails, the function calls `php_request_shutdown()` on the
+/// part of the request that started. Do not call it again.
+///
 /// # Errors
 ///
-/// * [`WorkerError::StartupFailed`] if PHP cannot start the request.
+/// * [`WorkerError::StartupFailed`] if PHP cannot start the request. No
+///   request runs after this error.
 /// * [`WorkerError::ExecutionActive`] if a PHP function is running.
 /// * [`WorkerError::OutOfOrder`] if [`worker_request_shutdown`] did not stop
 ///   the previous request on this thread.
@@ -99,8 +105,10 @@ pub unsafe fn worker_request_shutdown() -> Result<(), WorkerError> {
 ///
 /// * PHP runs on this thread: the module started, and on ZTS this thread has
 ///   its PHP state (see [`PhpThreadGuard`](super::PhpThreadGuard)).
-/// * The SAPI server context of the new request is set before the call:
-///   the call reads the request headers, the body and the server variables.
+/// * The SAPI server context of the new request is set before the call and
+///   stays valid until the call returns: the call reads the request headers,
+///   the body and the server variables, and a failed start flushes output
+///   and headers.
 pub unsafe fn worker_request_startup() -> Result<(), WorkerError> {
     if !SHUT_DOWN.get() {
         return Err(WorkerError::OutOfOrder);
