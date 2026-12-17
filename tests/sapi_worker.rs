@@ -5,18 +5,18 @@
 
 use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::ffi::{
-    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_register_variable,
-    php_request_shutdown, php_request_startup, sapi_header_struct, sapi_shutdown, sapi_startup,
+    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
+    php_request_startup, sapi_header_struct, sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::sapi::{
-    PhpThreadGuard, RequestInfo, Sapi, ScriptError, ServerContext, WorkerError,
+    PhpThreadGuard, RequestInfo, Sapi, ScriptError, ServerContext, ServerVarRegistrar, WorkerError,
     cleanup_sapi_allocations, eval, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup, run_script,
     worker_request_shutdown, worker_request_startup,
 };
 use ext_php_rs::types::Zval;
 use ext_php_rs::zend::{ExecutorGlobals, ProcessGlobals, SapiGlobals, try_catch, try_catch_first};
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -63,10 +63,11 @@ extern "C" fn count_flush(_server_context: *mut c_void) {
 }
 
 extern "C" fn register_request_number(vars: *mut Zval) {
-    let value = CString::new(REQUEST_NUMBER.load(Ordering::SeqCst).to_string()).unwrap();
-    // SAFETY: PHP passes the live `$_SERVER` array, and both strings are
-    // NUL-terminated and outlive the call, which copies them.
-    unsafe { php_register_variable(c"REQUEST_NUMBER".as_ptr(), value.as_ptr(), vars.cast()) };
+    // SAFETY: PHP passes the live `$_SERVER` array to this callback, and the
+    // registrar does not outlive the call.
+    let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
+    let number = REQUEST_NUMBER.load(Ordering::SeqCst).to_string();
+    assert!(registrar.register("REQUEST_NUMBER", &number));
 }
 
 #[php_function]

@@ -542,6 +542,13 @@ fn test_sapi_trait_lifecycle() {
     assert_eq!(greeting.ok().flatten().as_deref(), Some("Hello, trait!"));
 }
 
+fn cycle() {
+    // SAFETY: a request runs on this thread and no value of it is used after.
+    unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
+    // SAFETY: PHP runs on this thread and the previous request stopped.
+    unsafe { worker_request_startup() }.expect("worker startup failed");
+}
+
 #[test]
 fn test_worker_request_cycle() {
     let _guard = SAPI_TEST_MUTEX
@@ -569,10 +576,7 @@ fn test_worker_request_cycle() {
 
     let assigned = try_catch_first(|| Embed::eval("$x = 42;").ok().and_then(|z| z.long()));
 
-    // SAFETY: a request runs on this thread and no value of it is used after.
-    unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
-    // SAFETY: PHP runs on this thread and the previous request stopped.
-    unsafe { worker_request_startup() }.expect("worker startup failed");
+    cycle();
 
     let after_cycle = try_catch_first(|| {
         Embed::eval("isset($x) ? 'exists' : 'gone';")
@@ -618,12 +622,6 @@ fn test_worker_request_cycle_does_not_leak() {
     }
     assert_eq!(unsafe { php_request_startup() }, ZEND_RESULT_CODE_SUCCESS);
 
-    let cycle = || {
-        // SAFETY: a request runs on this thread and no value of it is used after.
-        unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
-        // SAFETY: PHP runs on this thread and the previous request stopped.
-        unsafe { worker_request_startup() }.expect("worker startup failed");
-    };
     let memory_usage = || {
         try_catch_first(|| {
             Embed::eval("memory_get_usage()")
@@ -714,10 +712,7 @@ fn test_worker_recovers_after_failed_request() {
     let mut health = Vec::new();
     for (script, request) in failing_requests {
         let _ = try_catch_first(request);
-        // SAFETY: a request runs on this thread and no value of it is used after.
-        unsafe { worker_request_shutdown() }.expect("worker shutdown failed");
-        // SAFETY: PHP runs on this thread and the previous request stopped.
-        unsafe { worker_request_startup() }.expect("worker startup failed");
+        cycle();
         let report = try_catch_first(|| {
             Embed::eval(WORKER_HEALTH_CHECK)
                 .ok()
