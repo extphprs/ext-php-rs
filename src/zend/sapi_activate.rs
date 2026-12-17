@@ -140,7 +140,20 @@ fn previous() -> Option<Activate> {
     (!previous.is_null()).then(|| unsafe { mem::transmute::<*mut (), Activate>(previous) })
 }
 
-pub(crate) fn sapi_globals_borrowed_mut() -> bool {
+/// Returns `true` while a [`SapiGlobals`](crate::zend::SapiGlobals) guard,
+/// shared or exclusive, is alive. On an NTS build the lock is process-wide, so
+/// a guard on any thread counts.
+pub(crate) fn sapi_globals_borrowed() -> bool {
+    cfg_if::cfg_if! {
+        if #[cfg(php_zts)] {
+            lock::SAPI_GLOBALS_LOCK.with(|lock| lock.is_locked())
+        } else {
+            lock::SAPI_GLOBALS_LOCK.is_locked()
+        }
+    }
+}
+
+fn sapi_globals_borrowed_mut() -> bool {
     cfg_if::cfg_if! {
         if #[cfg(php_zts)] {
             lock::SAPI_GLOBALS_LOCK.with(|lock| lock.is_locked_exclusive())

@@ -15,7 +15,7 @@ use ext_php_rs::sapi::{
     ServerVarRegistrar, cleanup_sapi_allocations, ext_php_rs_sapi_shutdown,
     ext_php_rs_sapi_startup,
 };
-use ext_php_rs::zend::{bailout, try_catch};
+use ext_php_rs::zend::{SapiGlobals, bailout, try_catch};
 use std::ffi::{CStr, c_char, c_int, c_uint};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Mutex, PoisonError};
@@ -324,6 +324,25 @@ fn credentials_do_not_outlive_a_scope_that_starts_no_request() {
     });
 
     assert_eq!(seen.flatten().as_deref(), Some("none"));
+}
+
+#[test]
+fn run_request_refuses_a_live_sapi_globals_guard() {
+    let mut ctx = Ctx::default();
+
+    let refused = with_php(|| {
+        let globals = SapiGlobals::get();
+        let refused = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: `with_php` runs the module of `RecordingSapi` on this
+            // thread, no request runs, and the closure starts none.
+            unsafe { RecordingSapi::run_request(&mut ctx, || ()) }
+        }))
+        .is_err();
+        drop(globals);
+        refused
+    });
+
+    assert!(refused);
 }
 
 #[test]

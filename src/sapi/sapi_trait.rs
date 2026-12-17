@@ -8,7 +8,7 @@ use crate::sapi::context::{RequestInfo, ServerContext};
 use crate::alloc::{efree, estrndup};
 use crate::sapi::server_vars::ServerVarRegistrar;
 use crate::types::Zval;
-use crate::zend::sapi_activate::sapi_globals_borrowed_mut;
+use crate::zend::sapi_activate::sapi_globals_borrowed;
 use crate::zend::{CatchError, bailout, try_catch};
 use std::any::TypeId;
 use std::cell::Cell;
@@ -190,6 +190,11 @@ impl SendHeadersResult {
 /// nothing. A callback must not run PHP code: the output of the engine is
 /// in an intermediate state while it runs.
 ///
+/// While a guard from `SapiGlobals::get` or `SapiGlobals::get_mut` is alive,
+/// the callbacks also give the fallback values, so `ub_write` drops the
+/// output. On an NTS build, the lock of these guards is process-wide: a guard
+/// on any thread has this effect.
+///
 /// # Examples
 ///
 /// ```rust,no_run
@@ -276,12 +281,15 @@ pub trait Sapi: Send + Sync + 'static {
     /// - this thread can run PHP requests: on a ZTS build, it has PHP thread
     ///   state, for example from a `PhpThreadGuard`;
     /// - no request runs on this thread when the function starts, and `f`
-    ///   shuts down each request that it starts.
+    ///   shuts down each request that it starts;
+    /// - no guard from `SapiGlobals::get` or `SapiGlobals::get_mut` that `f`
+    ///   takes is alive when `f` returns or bails out.
     ///
     /// # Panics
     ///
     /// If another `run_request` or a SAPI callback runs on this thread, or if
-    /// a Rust guard from `SapiGlobals::get_mut` is alive.
+    /// a guard from `SapiGlobals::get` or `SapiGlobals::get_mut` is alive. On
+    /// an NTS build, a guard on any thread counts.
     unsafe fn run_request<R>(ctx: &mut Self::Context, f: impl FnOnce() -> R) -> R
     where
         Self: Sized,
@@ -380,8 +388,8 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
         "Sapi::run_request already runs on this thread"
     );
     assert!(
-        !sapi_globals_borrowed_mut(),
-        "a SapiGlobals::get_mut guard is alive"
+        !sapi_globals_borrowed(),
+        "a SapiGlobals guard is alive"
     );
 
     let mut info = RequestInfo::default();
@@ -428,7 +436,9 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
     let result = try_catch(AssertUnwindSafe(f));
 
     STATE.with(|state| state.request.set(None));
-    // SAFETY: as above. The fields that pointed to the strings of this frame
+    // SAFETY: as above. No guard was alive before `f` (checked above), and by
+    // the contract of `run_request` none that `f` took is alive now, so no
+    // Rust reference to the globals exists. The fields that pointed to the strings of this frame
     // are nulled before the strings drop. `auth_user` and `auth_password` are
     // null if a request of `f` freed them at its shutdown. Otherwise they hold
     // strings from the Zend allocator, which the engine only frees in
@@ -474,11 +484,11 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
 ///
 /// Returns `fallback` without calling `f` when no [`Sapi::run_request`] of
 /// `S` runs on this thread, when a callback already holds the context
-/// (reentrancy), or when a Rust `&mut` guard to the SAPI globals is alive.
+/// (reentrancy), or when a Rust guard to the SAPI globals is alive.
 /// `f` also gives `fallback` when it panics. A bailout in `f` passes through
 /// after the context is back in its request.
 fn with_server_context<S: Sapi, R: Copy>(fallback: R, f: impl FnOnce(&mut S::Context) -> R) -> R {
-    if sapi_globals_borrowed_mut() {
+    if sapi_globals_borrowed() {
         return fallback;
     }
     let result = STATE.with(|state| {
@@ -510,7 +520,7 @@ fn with_server_context<S: Sapi, R: Copy>(fallback: R, f: impl FnOnce(&mut S::Con
 
 extern "C" fn trampoline_activate() -> c_int {
     if let Some(proto_num) = STATE.with(|state| state.request.get()?.proto_num)
-        && !sapi_globals_borrowed_mut()
+        && !sapi_globals_borrowed()
     {
         // SAFETY: PHP calls `activate` from `sapi_activate` on this thread, so
         // the SAPI globals are live, and no Rust reference to them is alive
@@ -523,7 +533,7 @@ extern "C" fn trampoline_activate() -> c_int {
 }
 
 extern "C" fn trampoline_deactivate() -> c_int {
-    if sapi_globals_borrowed_mut() {
+    if sapi_globals_borrowed() {
         return ZEND_RESULT_CODE_SUCCESS;
     }
     // SAFETY: PHP calls `deactivate` from `sapi_deactivate_module` on this
