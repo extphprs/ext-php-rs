@@ -5,7 +5,7 @@ use crate::ffi::{
 };
 use crate::sapi::SapiModule;
 use crate::sapi::context::{RequestInfo, ServerContext};
-use crate::alloc::estrndup;
+use crate::alloc::{efree, estrndup};
 use crate::sapi::server_vars::ServerVarRegistrar;
 use crate::types::Zval;
 use crate::zend::sapi_activate::sapi_globals_borrowed_mut;
@@ -429,11 +429,23 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
 
     STATE.with(|state| state.request.set(None));
     // SAFETY: as above. The fields that pointed to the strings of this frame
-    // are nulled before the strings drop. `auth_user` and `auth_password`
-    // stay with the engine, which frees them at request shutdown.
+    // are nulled before the strings drop. `auth_user` and `auth_password` are
+    // null if a request of `f` freed them at its shutdown. Otherwise they hold
+    // strings from the Zend allocator, which the engine only frees in
+    // `sapi_deactivate_module`, so this frees each one once and nulls it:
+    // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L488-L495
     unsafe {
         let globals = ext_php_rs_sapi_globals();
         let request_info = &raw mut (*globals).request_info;
+        for field in [
+            &raw mut (*request_info).auth_user,
+            &raw mut (*request_info).auth_password,
+        ] {
+            if !(*field).is_null() {
+                efree((*field).cast());
+                *field = ptr::null_mut();
+            }
+        }
         (*request_info).request_method = ptr::null();
         (*request_info).query_string = ptr::null_mut();
         (*request_info).request_uri = ptr::null_mut();

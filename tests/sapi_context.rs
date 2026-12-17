@@ -310,6 +310,23 @@ fn request_info_reaches_php() {
 }
 
 #[test]
+fn credentials_do_not_outlive_a_scope_that_starts_no_request() {
+    let mut ctx = Ctx {
+        auth: Some(("alice", "secret")),
+        ..Ctx::default()
+    };
+
+    let seen = with_php(|| {
+        // SAFETY: `with_php` runs the module of `RecordingSapi` on this
+        // thread, no request runs, and the closure starts none.
+        unsafe { RecordingSapi::run_request(&mut ctx, || ()) };
+        plain_request(|| eval_string("$_SERVER['PHP_AUTH_USER'] ?? 'none'"))
+    });
+
+    assert_eq!(seen.flatten().as_deref(), Some("none"));
+}
+
+#[test]
 fn cookies_do_not_leak_into_the_next_request() {
     let mut ctx = Ctx {
         cookies: Some("sid=s"),
