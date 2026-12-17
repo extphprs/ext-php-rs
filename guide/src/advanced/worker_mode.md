@@ -15,40 +15,62 @@ compiled classes and functions in memory while resetting request-scoped state.
 ## API
 
 ```rust,ignore
-use ext_php_rs::sapi::{
-    worker_request_shutdown,
-    worker_request_startup,
-    worker_reset_superglobals,
-};
+use ext_php_rs::sapi::{worker_request_shutdown, worker_request_startup};
 
-// After processing a request:
-worker_request_shutdown();
+// After the request. No `Zval` or other value of the request stays alive.
+// SAFETY: a request runs on this thread, and no PHP function runs.
+unsafe { worker_request_shutdown() }.expect("shutdown failed");
 
-// Before the next request:
-worker_request_startup().expect("startup failed");
-worker_reset_superglobals();
+// Before the next request. The server context of the new request is set.
+// SAFETY: PHP runs on this thread, and the previous request stopped.
+unsafe { worker_request_startup() }.expect("startup failed");
 ```
+
+The two functions are `unsafe`. Read their `# Safety` sections. They return
+`WorkerError::OutOfOrder` if the calls do not alternate on the thread. They
+return `WorkerError::ExecutionActive` if PHP calls the Rust function that
+calls them.
+
+`worker_request_shutdown()` calls the shutdown functions of the request, for
+example `register_shutdown_function()`, and then removes them.
+`worker_request_startup()` fills the superglobals (`$_SERVER`, `$_GET`,
+`$_POST`, `$_COOKIE`, `$_REQUEST`, `$_ENV`, `$_FILES`) again. Code that PHP
+compiled in an earlier request also sees the new values.
 
 ## Typical lifecycle
 
 ```text
-1. sapi_startup() + php_module_startup()    -- once per process
-2. php_request_startup()                    -- first request
+1. sapi_startup() + php_module_startup()    once per process
+2. php_request_startup()                    first request
 3. execute PHP script
-4. worker_request_shutdown()                -- lightweight teardown
-5. worker_request_startup()                 -- lightweight re-init
-6. worker_reset_superglobals()              -- refresh $_SERVER etc.
-7. execute PHP script                       -- next request
-   ... repeat 4-7 ...
-8. php_request_shutdown()                   -- final cleanup
-9. php_module_shutdown() + sapi_shutdown()  -- once per process
+4. worker_request_shutdown()                light teardown
+5. worker_request_startup()                 light start, new superglobals
+6. execute PHP script                       next request
+   ... repeat 4-6 ...
+7. php_request_shutdown()                   final cleanup
+8. php_module_shutdown() + sapi_shutdown()  once per process
 ```
+
+## State that stays between requests
+
+The engine keeps the global scope between worker requests. Global variables,
+static variables, objects, `ini_set()` values and the declared classes and
+functions stay alive.
+
+> **Security:** one request can read the data that the previous request left.
+> For example, `$user` from request 1 is still set in request 2. Do not keep
+> client data in global or static state. Clear it at the end of each request.
+
+## Execution time limit
+
+`worker_request_shutdown()` stops the `max_execution_time` timer.
+`worker_request_startup()` starts it again for the new request. Time between
+two requests does not count.
 
 ## Errors in a request
 
-`worker_request_shutdown()` removes the pending exception. For example,
-`exit()` and an uncaught exception keep an exception in the engine. The next
-request does not get this exception.
+`worker_request_shutdown()` removes the pending exception. The next request
+does not get this exception.
 
 Some errors make the engine not safe for the next request:
 
@@ -75,7 +97,9 @@ std::thread::spawn(|| {
 });
 ```
 
-The guard must be dropped before `php_module_shutdown()` is called.
+Drop the guard before `php_module_shutdown()`. The guard stays on the thread
+that made it: it is not `Send`. On the main thread, or on a thread that already
+has PHP state, the guard does nothing.
 
 ## Combining with the Sapi trait
 
