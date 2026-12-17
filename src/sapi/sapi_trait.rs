@@ -357,6 +357,8 @@ thread_local! {
 
 static SERVER_CONTEXT_MARKER: u8 = 0;
 
+const OUTPUT_BUFFER_KEPT: usize = 64 * 1024;
+
 fn optional_cstring(value: Option<String>) -> Option<CString> {
     value.and_then(|value| CString::new(value).ok())
 }
@@ -525,22 +527,24 @@ extern "C" fn trampoline_ub_write<S: Sapi>(str: *const c_char, str_length: usize
         return 0;
     }
     with_server_context::<S, usize>(0, |ctx| {
-        let mut output = STATE.with(|state| state.output.take());
+        let output = STATE.with(|state| state.output.as_ptr());
+        // SAFETY: `output` points to the live buffer of this thread. Only this
+        // closure uses it, and only while it holds the context of the request,
+        // which a nested call cannot get, so no other reference to the buffer
+        // exists. The buffer stays in the thread-local, so a bailout out of
+        // `S::ub_write` skips no destructor.
+        let output = unsafe { &mut *output };
         output.clear();
-        // SAFETY: `from_raw_parts` needs a non-null pointer, aligned for `u8`,
-        // valid for reads of `str_length` initialized bytes in one object,
-        // which nothing writes while the slice lives. `str` is non-null
-        // (checked above) and `u8` has alignment 1. PHP passes `str_length`
-        // bytes of the string or buffer that it writes out, and does not
-        // change them before user code runs. The slice dies after the copy,
-        // before user code runs:
-        // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L228-L233
+        // SAFETY: `str` is non-null (checked above) and `u8` has alignment 1.
+        // PHP passes `str_length` initialized bytes of one object, at most
+        // `isize::MAX`, and does not change them before user code runs. The
+        // slice dies after the copy:
         // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
-        // One object is at most `isize::MAX` bytes.
-        output
-            .extend_from_slice(unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) });
-        let written = S::ub_write(ctx, &output);
-        STATE.with(|state| state.output.set(output));
+        let bytes = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
+        output.extend_from_slice(bytes);
+        let written = S::ub_write(ctx, output);
+        output.clear();
+        output.shrink_to(OUTPUT_BUFFER_KEPT);
         written
     })
 }
@@ -608,19 +612,15 @@ extern "C" fn trampoline_read_post<S: Sapi>(buffer: *mut c_char, length: usize) 
     if buffer.is_null() || length == 0 {
         return 0;
     }
-    // SAFETY: `write_bytes` needs `buffer` valid for writes of `length` bytes
-    // and aligned for `u8`. PHP passes `length` writable bytes of one object,
-    // which may be uninitialized (a stack array, the rest of the multipart
-    // buffer, a stream read buffer):
+    // SAFETY: `buffer` is non-null (checked above) and `u8` has alignment 1.
+    // PHP passes `length` writable bytes of one object, which may be
+    // uninitialized, and does not touch them during this call:
     // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L247-L249
     // https://github.com/php/php-src/blob/bd642b07292/main/rfc1867.c#L236-L238
     // https://github.com/php/php-src/blob/bd642b07292/ext/standard/php_fopen_wrapper.c#L81
-    // `u8` has alignment 1.
     unsafe { buffer.cast::<u8>().write_bytes(0, length) };
-    // SAFETY: `from_raw_parts_mut` also needs the bytes initialized, at most
-    // `isize::MAX` of them, and no other access while the slice lives. The
-    // write above initialized all `length` bytes, one object is at most
-    // `isize::MAX` bytes, and PHP does not touch the buffer during the call.
+    // SAFETY: as above, and the write initialized the `length` bytes, which
+    // one object holds, so they are at most `isize::MAX`.
     let buf = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
     with_server_context::<S, usize>(0, |ctx| ctx.read_post(buf).min(length))
 }
@@ -916,11 +916,14 @@ mod tests {
         fn log_message(_message: &str, _syslog_type: i32) {}
     }
 
-    fn run_with_context<R: Default>(ctx: &mut RecordingContext, f: impl FnOnce() -> R) -> R {
+    fn run_with_context<S: Sapi<Context = RecordingContext>, R: Default>(
+        ctx: &mut RecordingContext,
+        f: impl FnOnce() -> R,
+    ) -> R {
         Embed::run(AssertUnwindSafe(|| {
             STATE.with(|state| {
                 state.request.set(Some(ActiveContext {
-                    sapi: TypeId::of::<RecordingSapi>(),
+                    sapi: TypeId::of::<S>(),
                     ctx: NonNull::from(&mut *ctx).cast(),
                     proto_num: None,
                 }));
@@ -936,7 +939,7 @@ mod tests {
         let mut ctx = RecordingContext::default();
         let mut buffer = [0xAA_u8; 16];
 
-        run_with_context(&mut ctx, || {
+        run_with_context::<RecordingSapi, _>(&mut ctx, || {
             trampoline_read_post::<RecordingSapi>(buffer.as_mut_ptr().cast(), buffer.len())
         });
 
@@ -948,7 +951,7 @@ mod tests {
         let mut ctx = RecordingContext::default();
         let mut buffer = [0_u8; 16];
 
-        let read = run_with_context(&mut ctx, || {
+        let read = run_with_context::<RecordingSapi, _>(&mut ctx, || {
             trampoline_read_post::<RecordingSapi>(buffer.as_mut_ptr().cast(), buffer.len())
         });
 
@@ -959,7 +962,7 @@ mod tests {
     fn nested_ub_write_does_not_reach_the_borrowed_context() {
         let mut ctx = RecordingContext::default();
 
-        let written = run_with_context(&mut ctx, || {
+        let written = run_with_context::<RecordingSapi, _>(&mut ctx, || {
             trampoline_ub_write::<RecordingSapi>(c"out".as_ptr(), 3)
         });
 
@@ -968,11 +971,56 @@ mod tests {
         assert_eq!(ctx.nested_write, Some(0));
     }
 
+    struct BailingSapi;
+
+    impl Sapi for BailingSapi {
+        type Context = RecordingContext;
+
+        fn name() -> &'static str {
+            "bailing-sapi"
+        }
+
+        fn pretty_name() -> &'static str {
+            "Bailing SAPI"
+        }
+
+        fn ub_write(ctx: &mut Self::Context, buf: &[u8]) -> usize {
+            ctx.writes += 1;
+            if ctx.writes == 1 {
+                // SAFETY: `trampoline_ub_write` calls this inside a
+                // `zend_try`, and this frame owns no value with a destructor.
+                unsafe { bailout() };
+            }
+            buf.len()
+        }
+
+        fn log_message(_message: &str, _syslog_type: i32) {}
+    }
+
+    #[test]
+    fn ub_write_keeps_its_buffer_across_a_bailout() {
+        let mut ctx = RecordingContext::default();
+
+        let (bailed_out, capacity, written) = run_with_context::<BailingSapi, _>(&mut ctx, || {
+            let bailed_out =
+                try_catch(|| trampoline_ub_write::<BailingSapi>(c"out".as_ptr(), 3)).is_err();
+            let output = STATE.with(|state| state.output.take());
+            let capacity = output.capacity();
+            STATE.with(|state| state.output.set(output));
+            let written = trampoline_ub_write::<BailingSapi>(c"out".as_ptr(), 3);
+            (bailed_out, capacity, written)
+        });
+
+        assert!(bailed_out);
+        assert!(capacity >= 3);
+        assert_eq!(written, 3);
+    }
+
     #[test]
     fn read_cookies_returns_the_context_cookies() {
         let mut ctx = RecordingContext::default();
 
-        let (first, second) = run_with_context(&mut ctx, || {
+        let (first, second) = run_with_context::<RecordingSapi, _>(&mut ctx, || {
             let first = trampoline_read_cookies::<RecordingSapi>();
             // SAFETY: the string stays alive until the next call on this
             // thread.
