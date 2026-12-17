@@ -11,7 +11,7 @@ use crate::{
         sapi_header_op_enum_SAPI_HEADER_DELETE, sapi_header_op_enum_SAPI_HEADER_DELETE_ALL,
         sapi_header_op_enum_SAPI_HEADER_REPLACE, sapi_header_op_enum_SAPI_HEADER_SET_STATUS,
     },
-    zend::globals::lock,
+    zend::sapi_activate::sapi_globals_borrowed,
 };
 
 /// Sets a response header and removes the headers with the same name, like
@@ -103,16 +103,6 @@ fn header_op(op: sapi_header_op_enum, arg: *mut c_void) -> Result<()> {
         Ok(())
     } else {
         Err(Error::ResponseHeaderFailed)
-    }
-}
-
-fn sapi_globals_borrowed() -> bool {
-    cfg_if::cfg_if! {
-        if #[cfg(php_zts)] {
-            lock::SAPI_GLOBALS_LOCK.with(|lock| lock.is_locked())
-        } else {
-            lock::SAPI_GLOBALS_LOCK.is_locked()
-        }
     }
 }
 
