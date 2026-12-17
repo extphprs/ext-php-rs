@@ -11,7 +11,7 @@ use std::{
 use once_cell::sync::OnceCell;
 
 use crate::{
-    args::ArgInfoTables as OwnedArgInfo,
+    args::{ArgInfoTables as OwnedArgInfo, free_arg_info},
     builders::{ClassBuilder, FunctionBuilder},
     convert::IntoZvalDyn,
     describe::DocComments,
@@ -218,18 +218,21 @@ struct ArgInfoTables(OwnedArgInfo);
 
 impl Drop for ArgInfoTables {
     fn drop(&mut self) {
-        for arg in self.0.iter().flat_map(|table| table.iter().skip(1)) {
+        for table in &self.0 {
+            let Some((return_info, args)) = table.split_first() else {
+                continue;
+            };
             // SAFETY: `FunctionBuilder::build` puts the return info at index 0,
-            // whose `name` holds the required argument count, and fills every
-            // other entry with `Arg::as_arg_info`. That sets `name` and a
-            // non-null `default_value` from `CString::into_raw`, and nothing
-            // else frees them. `set_arg_info` drops the tables only when a new
-            // MINIT registers the class again, after the module that used them
-            // shut down and the engine freed the class and its functions.
+            // whose `name` holds the required argument count and whose `type_`
+            // comes from `ZendType::empty_from_type`, and fills every other
+            // entry with `Arg::as_arg_info`. Nothing else frees their strings,
+            // and `zend_register_functions` copies the entries it keeps.
+            // `set_arg_info` drops the tables only when a new MINIT registers
+            // the class again, after the module that used them shut down.
             unsafe {
-                drop(std::ffi::CString::from_raw(arg.name.cast_mut()));
-                if !arg.default_value.is_null() {
-                    drop(std::ffi::CString::from_raw(arg.default_value.cast_mut()));
+                return_info.type_.free_class_name();
+                for arg in args {
+                    free_arg_info(arg);
                 }
             }
         }
@@ -406,14 +409,29 @@ impl<T: RegisteredClass> ClassMetadata<T> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::CString;
     use std::panic::{RefUnwindSafe, UnwindSafe};
 
-    use super::ClassMetadata;
+    use super::{ArgInfoTables, ClassMetadata};
+    use crate::{args::Arg, builders::FunctionBuilder, flags::DataType};
 
     fn assert_unwind_safe<T: RefUnwindSafe + UnwindSafe>() {}
 
     #[test]
     fn class_metadata_is_unwind_safe() {
         assert_unwind_safe::<ClassMetadata<()>>();
+    }
+
+    #[test]
+    fn arg_info_tables_free_class_type_names() {
+        let (entry, table) = FunctionBuilder::new_abstract("get")
+            .arg(Arg::new("value", DataType::object("Foo")).default("null"))
+            .returns(DataType::object("Foo"), false, true)
+            .build()
+            .expect("the method builds");
+        // SAFETY: `FunctionBuilder::build` set `fname` from `CString::into_raw`,
+        // and nothing registered the entry.
+        drop(unsafe { CString::from_raw(entry.fname.cast_mut()) });
+        drop(ArgInfoTables(Box::new([table])));
     }
 }

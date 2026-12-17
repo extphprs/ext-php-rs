@@ -5,18 +5,18 @@
 
 use ext_php_rs::builders::SapiBuilder;
 use ext_php_rs::ffi::{
-    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_register_variable,
-    php_request_shutdown, php_request_startup, sapi_header_struct, sapi_shutdown, sapi_startup,
+    ZEND_RESULT_CODE_SUCCESS, php_module_shutdown, php_module_startup, php_request_shutdown,
+    php_request_startup, sapi_header_struct, sapi_shutdown, sapi_startup,
 };
 use ext_php_rs::prelude::*;
 use ext_php_rs::sapi::{
-    PhpThreadGuard, ScriptError, WorkerError, cleanup_sapi_allocations, eval,
-    ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup, run_script, worker_request_shutdown,
-    worker_request_startup,
+    PhpThreadGuard, RequestInfo, Sapi, ScriptError, ServerContext, ServerVarRegistrar, WorkerError,
+    cleanup_sapi_allocations, eval, ext_php_rs_sapi_shutdown, ext_php_rs_sapi_startup, run_script,
+    worker_request_shutdown, worker_request_startup,
 };
 use ext_php_rs::types::Zval;
-use ext_php_rs::zend::{ExecutorGlobals, ProcessGlobals, try_catch_first};
-use std::ffi::{CStr, CString, c_char, c_void};
+use ext_php_rs::zend::{ExecutorGlobals, ProcessGlobals, SapiGlobals, try_catch, try_catch_first};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -63,10 +63,11 @@ extern "C" fn count_flush(_server_context: *mut c_void) {
 }
 
 extern "C" fn register_request_number(vars: *mut Zval) {
-    let value = CString::new(REQUEST_NUMBER.load(Ordering::SeqCst).to_string()).unwrap();
-    // SAFETY: PHP passes the live `$_SERVER` array, and both strings are
-    // NUL-terminated and outlive the call, which copies them.
-    unsafe { php_register_variable(c"REQUEST_NUMBER".as_ptr(), value.as_ptr(), vars.cast()) };
+    // SAFETY: PHP passes the live `$_SERVER` array to this callback, and the
+    // registrar does not outlive the call.
+    let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
+    let number = REQUEST_NUMBER.load(Ordering::SeqCst).to_string();
+    assert!(registrar.register("REQUEST_NUMBER", &number));
 }
 
 #[php_function]
@@ -83,11 +84,77 @@ pub fn upper_output(buffer: &str, _phase: i64) -> String {
     buffer.to_uppercase()
 }
 
+#[php_function]
+pub fn request_line() -> String {
+    let globals = SapiGlobals::get();
+    let info = globals.request_info();
+    format!(
+        "{} {}",
+        info.request_method().unwrap_or("-"),
+        info.request_uri().unwrap_or("-")
+    )
+}
+
 #[php_module]
 pub fn module(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(shutdown_from_php))
         .function(wrap_function!(upper_output))
+        .function(wrap_function!(request_line))
+}
+
+struct WorkerCtx {
+    method: &'static str,
+    uri: &'static str,
+    cookies: &'static str,
+    output: Vec<u8>,
+}
+
+impl WorkerCtx {
+    fn new(method: &'static str, uri: &'static str, cookies: &'static str) -> Self {
+        Self {
+            method,
+            uri,
+            cookies,
+            output: Vec::new(),
+        }
+    }
+}
+
+impl ServerContext for WorkerCtx {
+    fn init_request_info(&self, info: &mut RequestInfo) {
+        info.request_method = Some(self.method.to_owned());
+        info.request_uri = Some(self.uri.to_owned());
+    }
+
+    fn read_post(&mut self, _buf: &mut [u8]) -> usize {
+        0
+    }
+
+    fn read_cookies(&self) -> Option<&str> {
+        Some(self.cookies)
+    }
+}
+
+struct WorkerSapi;
+
+impl Sapi for WorkerSapi {
+    type Context = WorkerCtx;
+
+    fn name() -> &'static str {
+        "test-worker-sapi"
+    }
+
+    fn pretty_name() -> &'static str {
+        "Test Worker Sapi"
+    }
+
+    fn ub_write(ctx: &mut WorkerCtx, buf: &[u8]) -> usize {
+        ctx.output.extend_from_slice(buf);
+        buf.len()
+    }
+
+    fn log_message(_message: &str, _syslog_type: i32) {}
 }
 
 fn output() -> String {
@@ -178,7 +245,9 @@ fn eval_long(code: &str) -> Option<i64> {
 #[test]
 fn thread_guard_on_the_startup_thread_keeps_its_state() {
     let value = with_php(|| {
-        drop(PhpThreadGuard::new());
+        // SAFETY: `php_module_startup` returned on this thread, and the guard
+        // drops before `php_module_shutdown`.
+        drop(unsafe { PhpThreadGuard::new() });
         eval_long("1 + 2")
     });
 
@@ -190,8 +259,11 @@ fn thread_guard_on_the_startup_thread_keeps_its_state() {
 fn thread_guard_inside_a_guard_keeps_the_thread_state() {
     let kept = with_php(|| {
         std::thread::spawn(|| {
-            let _outer = PhpThreadGuard::new();
-            drop(PhpThreadGuard::new());
+            // SAFETY: `php_module_startup` returned before the spawn, and the
+            // thread ends before `php_module_shutdown`.
+            let _outer = unsafe { PhpThreadGuard::new() };
+            // SAFETY: as above.
+            drop(unsafe { PhpThreadGuard::new() });
             // SAFETY: reads the TLS slot of this thread.
             !unsafe { ext_php_rs::ffi::tsrm_get_ls_cache() }.is_null()
         })
@@ -200,6 +272,115 @@ fn thread_guard_inside_a_guard_keeps_the_thread_state() {
     });
 
     assert!(kept);
+}
+
+#[cfg(php_zts)]
+#[test]
+fn thread_state_is_not_freed_after_the_shutdown_of_another_thread() {
+    use ext_php_rs::sapi::{ext_php_rs_sapi_per_thread_init, ext_php_rs_sapi_per_thread_shutdown};
+    use std::sync::mpsc;
+
+    let (shut_down, wait_shut_down) = mpsc::channel::<()>();
+    let (freed, wait_freed) = mpsc::channel::<()>();
+    let (owns, returned) = run_php(
+        None,
+        || {
+            let (owns, wait_owns) = mpsc::channel();
+            std::thread::spawn(move || {
+                // SAFETY: `php_module_startup` returned before the spawn.
+                owns.send(unsafe { ext_php_rs_sapi_per_thread_init() })
+                    .unwrap();
+                wait_shut_down.recv().unwrap();
+                // SAFETY: `ext_php_rs_sapi_shutdown` returned on the test
+                // thread before the message, and this thread made its state.
+                unsafe { ext_php_rs_sapi_per_thread_shutdown() };
+                freed.send(()).unwrap();
+            });
+            wait_owns.recv().unwrap()
+        },
+        || {
+            shut_down.send(()).unwrap();
+            wait_freed.recv_timeout(Duration::from_secs(10)).is_ok()
+        },
+    );
+
+    assert!(owns);
+    assert!(returned);
+}
+
+fn with_worker_sapi<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = SAPI_TEST_MUTEX
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let mut sapi = WorkerSapi::build_module().unwrap();
+    let sapi = &raw mut sapi;
+    // SAFETY: one SAPI at a time under the mutex, started and stopped in
+    // order on this thread, and freed after `sapi_shutdown`.
+    unsafe {
+        ext_php_rs_sapi_startup();
+        sapi_startup(sapi);
+        (*sapi).ini_entries = c"output_buffering=4096".as_ptr().cast_mut();
+        php_module_startup(sapi, get_module());
+    }
+    let result = f();
+    // SAFETY: see above. No request runs.
+    unsafe {
+        php_module_shutdown();
+        sapi_shutdown();
+        ext_php_rs_sapi_shutdown();
+        cleanup_sapi_allocations(sapi);
+    }
+    result
+}
+
+fn echo_request() {
+    let _ =
+        try_catch(|| eval("(function () { echo request_line(), ' ', $_COOKIE['id'] ?? '-'; })()"));
+}
+
+#[test]
+fn run_request_gives_each_worker_request_its_context() {
+    let mut first = WorkerCtx::new("GET", "/first", "id=1");
+    let mut second = WorkerCtx::new("POST", "/second", "id=2");
+    let mut third = WorkerCtx::new("PUT", "/third", "id=3");
+    let mut last = WorkerCtx::new("GET", "/last", "id=4");
+    let results = with_worker_sapi(|| {
+        // SAFETY: the module of `WorkerSapi` runs on this thread, no request
+        // started yet, and the closure stops the request that it starts.
+        let full = unsafe {
+            WorkerSapi::run_request(&mut first, || {
+                assert_eq!(php_request_startup(), ZEND_RESULT_CODE_SUCCESS);
+                echo_request();
+                worker_request_shutdown()
+            })
+        };
+        // SAFETY: `worker_request_shutdown` stopped the last request, and
+        // the closure stops the request that it starts.
+        let worker = [&mut second, &mut third].map(|ctx| unsafe {
+            WorkerSapi::run_request(ctx, || {
+                worker_request_startup()?;
+                echo_request();
+                worker_request_shutdown()
+            })
+        });
+        // SAFETY: as above.
+        let end = unsafe {
+            WorkerSapi::run_request(&mut last, || {
+                let started = worker_request_startup();
+                php_request_shutdown(std::ptr::null_mut());
+                started
+            })
+        };
+        (full, worker, end)
+    });
+
+    assert!(results.0.is_ok(), "{results:?}");
+    assert!(results.1.iter().all(Result::is_ok), "{results:?}");
+    assert!(results.2.is_ok(), "{results:?}");
+    assert_eq!(String::from_utf8_lossy(&first.output), "GET /first 1");
+    assert_eq!(String::from_utf8_lossy(&second.output), "POST /second 2");
+    assert_eq!(String::from_utf8_lossy(&third.output), "PUT /third 3");
+    assert_eq!(String::from_utf8_lossy(&last.output), "");
 }
 
 #[test]
@@ -334,6 +515,38 @@ fn worker_cycle_runs_the_shutdown_functions_once() {
 
     assert_eq!(after_first.matches('S').count(), 1);
     assert_eq!(after_second.matches('S').count(), 1);
+}
+
+#[test]
+fn worker_shutdown_survives_a_failing_output_handler() {
+    let (shutdown, startup, next) = with_php(|| {
+        eval_long("ob_start(fn ($b) => undefined_fn()) ? 1 : 0");
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        let shutdown = unsafe { worker_request_shutdown() };
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        let startup = unsafe { worker_request_startup() };
+        (shutdown, startup, eval_long("1 + 2"))
+    });
+
+    assert!(shutdown.is_ok(), "{shutdown:?}");
+    assert!(startup.is_ok(), "{startup:?}");
+    assert_eq!(next, Some(3));
+}
+
+#[test]
+fn worker_shutdown_survives_a_failing_header_callback() {
+    let (shutdown, startup, next) = with_php_ini(c"output_buffering=0", || {
+        eval_long("header_register_callback(fn () => undefined_fn()) ? 1 : 0");
+        // SAFETY: a request runs on this thread and no value of it is used after.
+        let shutdown = unsafe { worker_request_shutdown() };
+        // SAFETY: PHP runs on this thread and the previous request stopped.
+        let startup = unsafe { worker_request_startup() };
+        (shutdown, startup, eval_long("1 + 2"))
+    });
+
+    assert!(shutdown.is_ok(), "{shutdown:?}");
+    assert!(startup.is_ok(), "{startup:?}");
+    assert_eq!(next, Some(3));
 }
 
 #[test]

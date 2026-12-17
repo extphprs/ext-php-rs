@@ -92,21 +92,65 @@ own thread-local storage. Use `PhpThreadGuard` to manage this automatically:
 use ext_php_rs::sapi::PhpThreadGuard;
 
 std::thread::spawn(|| {
-    let _guard = PhpThreadGuard::new();
+    // SAFETY: `php_module_startup()` returned before the spawn, and the
+    // thread ends before `php_module_shutdown()`.
+    let _guard = unsafe { PhpThreadGuard::new() };
     // This thread can now run PHP requests.
     // TLS is cleaned up when _guard is dropped.
 });
 ```
 
-Drop the guard before `php_module_shutdown()`. The guard stays on the thread
-that made it: it is not `Send`. On the main thread, or on a thread that already
-has PHP state, the guard does nothing.
+`PhpThreadGuard::new()` is `unsafe`. Make the guard after
+`php_module_startup()` returns. Drop the guard before `php_module_shutdown()`
+starts. The guard stays on the thread that made it: it is not `Send`. On the
+main thread, or on a thread that already has PHP state, the guard does nothing.
 
-## Combining with the Sapi trait
+## Worker mode with the `Sapi` trait
 
-Worker mode pairs naturally with a custom `Sapi` implementation. Build the
-SAPI module once, start it, then use worker mode to cycle between requests
-without tearing down the full engine.
+Run each request in its own `Sapi::run_request`, with the context of that
+request. The closure starts the request, runs the scripts and stops the
+request.
+
+```rust,ignore
+// The first request.
+// SAFETY: the module of `MySapi` runs on this thread, no request started yet,
+// and the closure stops its request.
+unsafe {
+    MySapi::run_request(&mut first, || {
+        php_request_startup();
+        let _ = try_catch(|| sapi::eval("handle();"));
+        worker_request_shutdown()
+    })
+}?;
+
+// Each next request.
+// SAFETY: `worker_request_shutdown()` stopped the last request, and the
+// closure stops its request.
+unsafe {
+    MySapi::run_request(&mut next, || {
+        worker_request_startup()?;
+        let _ = try_catch(|| sapi::eval("handle();"));
+        worker_request_shutdown()
+    })
+}?;
+
+// At the end of the worker.
+// SAFETY: as above.
+unsafe {
+    MySapi::run_request(&mut last, || {
+        worker_request_startup()?;
+        php_request_shutdown(std::ptr::null_mut());
+        Ok(())
+    })
+}?;
+```
+
+Each request reads its method, URI and cookies from its own context. Its
+output goes to its own context. This includes the output that PHP flushes in
+`worker_request_shutdown()`.
+
+Do not start or stop a request outside `run_request`. The callbacks of the
+module then get no context.
 
 ## Run code at the start of each request
 

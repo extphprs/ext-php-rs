@@ -68,6 +68,11 @@ pub enum PhpEvalError {
 /// Returns [`PhpEvalError::MissingOpenTag`] if the code does not start
 /// with `<?php`. Returns other [`PhpEvalError`] variants if compilation
 /// fails, an exception is thrown, or a fatal error occurs.
+///
+/// Called from PHP, for example in a `#[php_function]`, an uncaught
+/// exception stays pending and reaches the PHP caller. With no PHP frame
+/// running, for example in MINIT, the exception is released. An `exit()`
+/// always stays pending, so the request still ends.
 pub fn execute(code: impl AsRef<[u8]>) -> Result<(), PhpEvalError> {
     let code = strip_bom(code.as_ref());
     let code = strip_php_open_tag(code).ok_or(PhpEvalError::MissingOpenTag)?;
@@ -105,10 +110,9 @@ pub fn execute(code: impl AsRef<[u8]>) -> Result<(), PhpEvalError> {
 
     unsafe { (*eg).error_reporting = prev_error_reporting };
 
-    // SAFETY: `EG(exception)` is null or a live object that the engine owns.
-    // Nothing catches the exception of a failed compile or execute, so it is
-    // released here. The unwind_exit of `exit()` stays, so the request still ends.
-    if unsafe { (*eg).exception.as_ref() }.is_some_and(|ex| !ex.is_unwind_exit()) {
+    if Thrown::pending() == Some(Thrown::Exception)
+        && ExecutorGlobals::get().current_execute_data.is_null()
+    {
         ExecutorGlobals::clear_exception();
     }
 
@@ -116,6 +120,27 @@ pub fn execute(code: impl AsRef<[u8]>) -> Result<(), PhpEvalError> {
         Err(CatchError::Panic(message)) => Err(PhpEvalError::Panic(message)),
         Err(_) => Err(PhpEvalError::Bailout),
         Ok(inner) => inner,
+    }
+}
+
+/// What PHP code that just ran left in `EG(exception)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Thrown {
+    /// `exit()` or `die()`, which unwinds the request.
+    Exit,
+    /// An uncaught exception.
+    Exception,
+}
+
+impl Thrown {
+    pub(crate) fn pending() -> Option<Self> {
+        ExecutorGlobals::get().exception().map(|exception| {
+            if exception.is_unwind_exit() {
+                Self::Exit
+            } else {
+                Self::Exception
+            }
+        })
     }
 }
 

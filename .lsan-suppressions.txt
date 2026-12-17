@@ -4,8 +4,6 @@
 # callback or a request still fails the job.
 leak:php_embed_init
 leak:sapi_startup
-leak:php_module_startup
-leak:php_module_shutdown
 leak:php_embed_shutdown
 # Intentional: these tests trigger a PHP bailout on purpose, so their own
 # locals are never dropped.

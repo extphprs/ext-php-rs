@@ -16,5 +16,8 @@ void ext_php_rs_sapi_shutdown();
 bool ext_php_rs_sapi_per_thread_init();
 void ext_php_rs_sapi_per_thread_shutdown();
 
+#define EXT_PHP_RS_WORKER_EXECUTION_ACTIVE 1
+extern const int ext_php_rs_worker_execution_active;
+
 int ext_php_rs_worker_request_shutdown(void);
 int ext_php_rs_worker_request_startup(void);

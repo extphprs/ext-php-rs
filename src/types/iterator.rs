@@ -1,6 +1,6 @@
 use crate::boxed::{ZBox, ZBoxable};
 use crate::convert::FromZvalMut;
-use crate::ffi::{ZEND_RESULT_CODE_SUCCESS, zend_object_iterator, zend_objects_store_del};
+use crate::ffi::{ZEND_RESULT_CODE_SUCCESS, zend_iterator_dtor, zend_object_iterator};
 use crate::flags::DataType;
 use crate::types::{ZendLong, Zval};
 use crate::zend::ExecutorGlobals;
@@ -154,20 +154,15 @@ impl<'a> IntoIterator for &'a mut ZendIterator {
     }
 }
 
-// SAFETY: `free` is `zend_iterator_dtor`
-// (https://github.com/php/php-src/blob/d7edfa9140f0b370262e0b5e115e02ffb5a079de/Zend/zend_iterators.c#L89-L96,
-// unchanged from PHP 8.1 to 8.6). A `ZBox<ZendIterator>` only comes from a
-// `get_iterator` handler, which returns an iterator the caller owns one
-// reference to.
+// SAFETY: a `ZBox<ZendIterator>` only comes from a `get_iterator` handler,
+// which returns an iterator the caller owns one reference to, and
+// `zend_iterator_dtor` releases that reference
+// (https://github.com/php/php-src/blob/d7edfa9140f0b370262e0b5e115e02ffb5a079de/Zend/zend_iterators.c#L89-L96).
 unsafe impl ZBoxable for ZendIterator {
     fn free(&mut self) {
-        self.std.gc.refcount -= 1;
-        if self.std.gc.refcount == 0 {
-            // SAFETY: the last reference is gone, and `std` is the object
-            // header the engine registered in the object store for this
-            // iterator (`zend_iterator_init`).
-            unsafe { zend_objects_store_del(&raw mut self.std) };
-        }
+        // SAFETY: `self` is an iterator the engine initialised with
+        // `zend_iterator_init`, and this `ZBox` owns one of its references.
+        unsafe { zend_iterator_dtor(self) };
     }
 }
 
@@ -236,6 +231,7 @@ impl<'a> FromZvalMut<'a> for ZBox<ZendIterator> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use crate::embed::Embed;
+    use crate::types::Zval;
 
     #[test]
     fn test_generator() {
@@ -302,6 +298,59 @@ mod tests {
 
         let (before, after) = refcounts.unwrap();
         assert_eq!(after, before);
+    }
+
+    #[test]
+    fn test_get_iterator_rejects_an_object_of_another_class() {
+        let rejected = Embed::run(|| {
+            Embed::run_script("src/types/iterator.test.php").ok()?;
+            let generator_ce = Embed::eval("$generator;").ok()?.object()?.get_class_entry();
+            let mut iterator = Embed::eval("$iterator;").ok()?;
+            Some(generator_ce.get_iterator(&mut iterator, false).is_none())
+        });
+
+        assert_eq!(rejected, Some(true));
+    }
+
+    #[test]
+    fn test_get_iterator_rejects_a_non_object() {
+        let rejected = Embed::run(|| {
+            Embed::run_script("src/types/iterator.test.php").ok()?;
+            let generator_ce = Embed::eval("$generator;").ok()?.object()?.get_class_entry();
+            let mut long = Zval::new();
+            long.set_long(0);
+            Some(generator_ce.get_iterator(&mut long, false).is_none())
+        });
+
+        assert_eq!(rejected, Some(true));
+    }
+
+    #[test]
+    fn test_traversable_through_a_reference() {
+        let values = Embed::run(|| {
+            Embed::run_script("src/types/iterator.test.php").ok()?;
+            let references = Embed::eval("[&$iterator];").ok()?;
+            let mut reference = references.array()?.get_index(0)?.shallow_clone();
+            if !reference.is_reference() {
+                return None;
+            }
+            let mut iterator = reference.traversable()?;
+            let values: Vec<_> = iterator
+                .iter()?
+                .take(3)
+                .map(|(_, value)| value.string())
+                .collect();
+            Some(values)
+        });
+
+        assert_eq!(
+            values,
+            Some(vec![
+                Some("foo".to_owned()),
+                Some("bar".to_owned()),
+                Some("baz".to_owned())
+            ])
+        );
     }
 
     #[test]

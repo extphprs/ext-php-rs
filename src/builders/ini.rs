@@ -3,7 +3,6 @@ use crate::ffi::{
     php_ini_builder_unquoted,
 };
 use crate::sapi::ext_php_rs_php_ini_builder_deinit;
-use crate::util::CStringScope;
 use std::ffi::CStr;
 use std::fmt::Display;
 use std::ops::Deref;
@@ -212,10 +211,10 @@ impl IniBuilder {
     pub fn define<V: AsRef<str>>(&mut self, value: V) -> Result<(), IniBuilderError> {
         let value = value.as_ref();
         check(value)?;
-        let raw = CStringScope::new(value).map_err(|_| IniBuilderError::Nul)?;
-        // SAFETY: see `prepend`. `raw` is a NUL-terminated copy of `value`
-        // that lives until the end of this function.
-        unsafe { php_ini_builder_define(&raw mut self.inner, *raw) };
+        let value = [value.as_bytes(), b"\0"].concat();
+        // SAFETY: see `prepend`. `value` is a NUL-terminated copy with no
+        // other NUL byte (`check`), and lives until the end of this function.
+        unsafe { php_ini_builder_define(&raw mut self.inner, value.as_ptr().cast()) };
         self.terminate();
         Ok(())
     }

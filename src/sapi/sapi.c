@@ -1,5 +1,7 @@
 #include "sapi.h"
 
+zend_op_array *ext_php_rs_zend_compile_string(zend_string *source, const char *filename);
+
 zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *name) {
   zend_string *source = zend_string_concat3("return ", sizeof("return ") - 1, str, strlen(str), ";", sizeof(";") - 1);
   uint32_t compiler_options = CG(compiler_options);
@@ -11,11 +13,7 @@ zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *na
 
   zend_try {
     CG(compiler_options) = ZEND_COMPILE_DEFAULT_FOR_EVAL;
-#if PHP_VERSION_ID >= 80200
-    op_array = zend_compile_string(source, name, ZEND_COMPILE_POSITION_AFTER_OPEN_TAG);
-#else
-    op_array = zend_compile_string(source, name);
-#endif
+    op_array = ext_php_rs_zend_compile_string(source, name);
     CG(compiler_options) = compiler_options;
     if (op_array) {
       EG(no_extensions) = 1;
@@ -49,6 +47,10 @@ zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *na
   return SUCCESS;
 }
 
+#ifdef ZTS
+static bool ext_php_rs_tsrm_shut_down = false;
+#endif
+
 void ext_php_rs_sapi_startup() {
   #if defined(SIGPIPE) && defined(SIG_IGN)
     signal(SIGPIPE, SIG_IGN);
@@ -56,6 +58,7 @@ void ext_php_rs_sapi_startup() {
 
   #ifdef ZTS
     php_tsrm_startup();
+    ext_php_rs_tsrm_shut_down = false;
     #ifdef PHP_WIN32
       ZEND_TSRMLS_CACHE_UPDATE();
     #endif
@@ -66,6 +69,7 @@ void ext_php_rs_sapi_startup() {
 
 SAPI_API void ext_php_rs_sapi_shutdown() {
   #ifdef ZTS
+    ext_php_rs_tsrm_shut_down = true;
     tsrm_shutdown();
   #endif
 }
@@ -87,7 +91,7 @@ SAPI_API bool ext_php_rs_sapi_per_thread_init() {
 
 SAPI_API void ext_php_rs_sapi_per_thread_shutdown() {
   #ifdef ZTS
-    if (!tsrm_is_shutdown()) {
+    if (!ext_php_rs_tsrm_shut_down) {
       ts_free_thread();
     }
   #endif
