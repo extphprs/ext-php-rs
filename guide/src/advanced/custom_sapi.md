@@ -38,7 +38,6 @@ struct MyContext {
     uri: String,
     body: Vec<u8>,
     body_offset: usize,
-    finished: bool,
 }
 
 impl ServerContext for MyContext {
@@ -59,18 +58,6 @@ impl ServerContext for MyContext {
     fn read_cookies(&self) -> Option<&str> {
         None
     }
-
-    fn finish_request(&mut self) -> bool {
-        if self.finished {
-            return false;
-        }
-        self.finished = true;
-        true
-    }
-
-    fn is_request_finished(&self) -> bool {
-        self.finished
-    }
 }
 ```
 
@@ -79,13 +66,11 @@ impl ServerContext for MyContext {
 ```rust,ignore
 use ext_php_rs::sapi::{Sapi, ServerContext, RequestInfo, ServerVarRegistrar};
 
-# struct MyContext { method: String, uri: String, body: Vec<u8>, body_offset: usize, finished: bool }
+# struct MyContext { method: String, uri: String, body: Vec<u8>, body_offset: usize, }
 # impl ServerContext for MyContext {
 #     fn init_request_info(&self, _: &mut RequestInfo) {}
 #     fn read_post(&mut self, _: &mut [u8]) -> usize { 0 }
 #     fn read_cookies(&self) -> Option<&str> { None }
-#     fn finish_request(&mut self) -> bool { true }
-#     fn is_request_finished(&self) -> bool { true }
 # }
 struct MySapi;
 
@@ -109,18 +94,62 @@ impl Sapi for MySapi {
 
 ## The request context
 
-PHP gives each callback the value that `SG(server_context)` points to. Before
-the request starts, set it to your `Self::Context`. After the request ends, set
-it back to null. Do not let other code use the context while a callback runs.
+`Sapi::run_request` runs one request with your context. Start the request,
+run the scripts and shut the request down inside the closure:
 
-The trampolines protect PHP and your context:
+```rust,ignore
+use ext_php_rs::ffi::{php_request_shutdown, php_request_startup};
+use ext_php_rs::sapi::{self, Sapi};
+use ext_php_rs::zend::try_catch;
 
-- `read_post` gets a buffer filled with zeros. If it returns a number larger
-  than the buffer, PHP gets the length of the buffer.
-- A callback can run PHP code. If this code calls the SAPI again, the nested
-  call does not get the context. `ub_write` and `read_post` return `0`,
-  `read_cookies` returns no cookies, `send_headers` returns `Failed`, and the
-  other callbacks do nothing.
+let mut ctx = MyContext::new(request);
+// SAFETY: PHP runs with the module of `MySapi`, this thread has PHP thread
+// state, and the closure shuts its request down.
+let result = unsafe {
+    MySapi::run_request(&mut ctx, || {
+        php_request_startup();
+        let result = try_catch(|| sapi::eval("1 + 1").ok().and_then(|v| v.long()));
+        php_request_shutdown(std::ptr::null_mut());
+        result
+    })
+};
+// `ctx` has the output and the headers of the request here.
+```
+
+Before the closure runs, `run_request` copies `ServerContext::init_request_info`
+into `SG(request_info)`. PHP reads the method, the query string, the content
+type and length, the auth values and `proto_num` from it. A string that
+contains a NUL byte is left out. After the closure, `run_request` clears the
+context and the request info.
+
+PHP uses the context until `php_request_shutdown` returns. At shutdown, PHP
+sends the headers, flushes the output and reads the rest of the POST body. Keep
+the shutdown inside the closure. Inside the closure, use `try_catch`, not
+`try_catch_first`.
+
+The callbacks follow these rules:
+
+- `ub_write` gets a copy of the output.
+- `read_post` gets a buffer filled with zeros. Return `0` at the end of the
+  body. PHP calls `read_post` until it gets less than a full buffer. If it
+  returns a number larger than the buffer, PHP gets the length of the buffer.
+- `read_cookies` is read once, when the request starts. A value with a NUL
+  byte gives no cookies.
+- `send_header` gets the status line first, for example
+  `HTTP/1.1 404 Not Found`. `SapiHeaders::http_status_line` also returns it.
+  `end_headers` follows the last header.
+- `ServerVarRegistrar::register` runs the input filter of PHP on the value, so
+  `filter_input(INPUT_SERVER, ...)` sees it. It returns `false` if the name
+  contains a NUL byte or if the filter rejects the value.
+- `log_message` gets no context. `syslog_type` is `-1` for
+  `error_log($message, 4)`.
+
+A callback must not run PHP code. If PHP code in a callback calls the SAPI
+again, the nested call does not get the context. A callback that panics does
+not stop the process. In both cases, PHP gets a fallback value: `ub_write` and
+`read_post` return `0`, `read_cookies` returns no cookies, `send_headers`
+returns `SentSuccessfully`, and the other callbacks do nothing. A bailout in a
+callback goes through to PHP after the context is back in its request.
 
 ## Building and starting the SAPI
 
@@ -138,8 +167,6 @@ use ext_php_rs::sapi::Sapi;
 #     fn init_request_info(&self, _: &mut ext_php_rs::sapi::RequestInfo) {}
 #     fn read_post(&mut self, _: &mut [u8]) -> usize { 0 }
 #     fn read_cookies(&self) -> Option<&str> { None }
-#     fn finish_request(&mut self) -> bool { true }
-#     fn is_request_finished(&self) -> bool { true }
 # }
 
 let module = MySapi::build_module().expect("failed to build SAPI module");
@@ -182,7 +209,9 @@ let module = SapiBuilder::new("my-sapi", "My SAPI")
 ## Registering `$_SERVER` variables
 
 Override `register_server_variables` in the `Sapi` trait to populate
-`$_SERVER`:
+`$_SERVER`. `register` sends each value through the input filter of the SAPI.
+The filter decides how PHP stores the value. `register` returns
+`Error::InvalidCString` if the name contains a NUL byte.
 
 ```rust,ignore
 use ext_php_rs::sapi::{Sapi, ServerVarRegistrar};
@@ -193,8 +222,6 @@ use ext_php_rs::sapi::{Sapi, ServerVarRegistrar};
 #     fn init_request_info(&self, _: &mut ext_php_rs::sapi::RequestInfo) {}
 #     fn read_post(&mut self, _: &mut [u8]) -> usize { 0 }
 #     fn read_cookies(&self) -> Option<&str> { None }
-#     fn finish_request(&mut self) -> bool { true }
-#     fn is_request_finished(&self) -> bool { true }
 # }
 # impl Sapi for MySapi {
 #     type Context = Ctx;
@@ -206,8 +233,8 @@ use ext_php_rs::sapi::{Sapi, ServerVarRegistrar};
         _ctx: &mut Ctx,
         registrar: &mut ServerVarRegistrar,
     ) {
-        registrar.register("SERVER_SOFTWARE", "my-server/1.0");
-        registrar.register("SERVER_PROTOCOL", "HTTP/1.1");
+        registrar.register("SERVER_SOFTWARE", "my-server/1.0").ok();
+        registrar.register("SERVER_PROTOCOL", "HTTP/1.1").ok();
     }
 # }
 ```

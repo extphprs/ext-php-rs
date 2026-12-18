@@ -296,11 +296,18 @@ impl Zval {
             self.dereference_mut()
         };
         if zval.is_array() {
+            // SAFETY: the zval holds an array, so `value.arr` points to a live
+            // `zend_array`. A shared or immutable array is copied as
+            // `SEPARATE_ARRAY` does (https://github.com/php/php-src/blob/136e049ac10b032c83018e65b63b6df858943750/Zend/zend_types.h#L1573-L1580):
+            // the copy has refcount 1 and `IS_ARRAY_EX` (`ZVAL_ARR`), so this
+            // zval owns it alone and its release frees it. An immutable array
+            // keeps its refcount, as `GC_TRY_DELREF` does.
             unsafe {
                 let arr = zval.value.arr;
                 let ht = &*arr;
                 if ht.is_immutable() {
                     zval.value.arr = zend_array_dup(arr);
+                    zval.u1.type_info = ZvalTypeFlags::ArrayEx.bits();
                 } else if (*arr).gc.refcount > 1 {
                     (*arr).gc.refcount -= 1;
                     zval.value.arr = zend_array_dup(arr);
@@ -408,7 +415,7 @@ impl Zval {
 
     /// Returns an iterator over the zval if it is traversable.
     #[must_use]
-    pub fn traversable(&mut self) -> Option<&mut ZendIterator> {
+    pub fn traversable(&mut self) -> Option<ZBox<ZendIterator>> {
         if self.is_traversable() {
             let ce = self.object()?.get_class_entry();
             ce.get_iterator(self, false)
@@ -654,7 +661,7 @@ impl Zval {
                 unsafe { zend_is_true(ptr) }
             } else {
                 // Pre-PHP 8.4: zend_is_true takes *mut and returns c_int
-                let ptr = self as *const Self as *mut Self;
+                let ptr = std::ptr::from_ref(self).cast_mut();
                 unsafe { zend_is_true(ptr) != 0 }
             }
         }
@@ -2276,6 +2283,16 @@ mod tests {
                 "multi-byte packed string must be refcounted, got {flags:?}",
             );
         });
+    }
+
+    #[test]
+    fn array_mut_owns_the_copy_of_an_immutable_array() {
+        let type_info = Embed::run(|| {
+            let mut zv = crate::types::ZendEmptyArray.into_zval(false).unwrap();
+            zv.array_mut().unwrap().insert("key", "value").unwrap();
+            unsafe { zv.u1.type_info }
+        });
+        assert_eq!(type_info, ZvalTypeFlags::ArrayEx.bits());
     }
 
     #[test]

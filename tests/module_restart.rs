@@ -75,7 +75,10 @@ fn eval(code: &str) -> Zval {
 }
 
 fn run_module_once() {
-    let mut sapi = SapiBuilder::new("restart", "Restart").build().unwrap();
+    let mut sapi = SapiBuilder::new("restart", "Restart")
+        .php_ini_ignore(1)
+        .build()
+        .unwrap();
     let sapi = &raw mut sapi;
 
     unsafe {

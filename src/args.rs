@@ -311,6 +311,25 @@ impl From<Arg<'_>> for Parameter {
 /// Internal argument information used by Zend.
 pub type ArgInfo = zend_internal_arg_info;
 
+/// Frees the name, default value and class name of an argument info entry.
+///
+/// # Safety
+///
+/// `info` comes from [`Arg::as_arg_info`], nothing else frees its strings,
+/// and the engine no longer reads them.
+pub(crate) unsafe fn free_arg_info(info: &ArgInfo) {
+    // SAFETY: `as_arg_info` set `name` and a non-null `default_value` from
+    // `CString::into_raw` and built `type_` with `ZendType::empty_from_type`,
+    // and the caller owns them.
+    unsafe {
+        drop(CString::from_raw(info.name.cast_mut()));
+        if !info.default_value.is_null() {
+            drop(CString::from_raw(info.default_value.cast_mut()));
+        }
+        info.type_.free_class_name();
+    }
+}
+
 /// Number of required parameters for a signature, given for every parameter
 /// whether it may be omitted (nullable or defaulted).
 ///
@@ -455,12 +474,17 @@ mod tests {
 
     fn default_of(arg: &Arg<'_>, optional: bool) -> Option<String> {
         let info = arg.as_arg_info(optional).unwrap();
-        unsafe { drop(CString::from_raw(info.name.cast_mut())) };
-        if info.default_value.is_null() {
-            return None;
-        }
-        let default = unsafe { CString::from_raw(info.default_value.cast_mut()) };
-        Some(default.to_str().unwrap().to_string())
+        let default = (!info.default_value.is_null()).then(|| {
+            // SAFETY: `as_arg_info` set a non-null `default_value` to a
+            // NUL-terminated string that `free_arg_info` frees below.
+            unsafe { std::ffi::CStr::from_ptr(info.default_value) }
+                .to_str()
+                .unwrap()
+                .to_string()
+        });
+        // SAFETY: `info` comes from `as_arg_info` and is not used again.
+        unsafe { free_arg_info(&info) };
+        default
     }
 
     #[test]
@@ -632,7 +656,8 @@ mod tests {
         let info = Arg::untyped("value").as_arg_info(false).unwrap();
         assert_eq!(info.type_.type_mask, 0);
         assert!(info.type_.ptr.is_null());
-        unsafe { drop(CString::from_raw(info.name.cast_mut())) };
+        // SAFETY: `info` comes from `as_arg_info` and is not used again.
+        unsafe { free_arg_info(&info) };
     }
 
     #[test]
@@ -644,7 +669,8 @@ mod tests {
             .as_arg_info(false)
             .unwrap();
         assert_eq!(info.type_.type_mask, (1 << IS_LONG) | (1 << IS_DOUBLE));
-        unsafe { drop(CString::from_raw(info.name.cast_mut())) };
+        // SAFETY: `info` comes from `as_arg_info` and is not used again.
+        unsafe { free_arg_info(&info) };
 
         let info = Arg::new("value", DataType::Long)
             .or(DataType::Null)
@@ -654,7 +680,8 @@ mod tests {
             info.type_.type_mask,
             (1 << IS_LONG) | _ZEND_TYPE_NULLABLE_BIT
         );
-        unsafe { drop(CString::from_raw(info.name.cast_mut())) };
+        // SAFETY: `info` comes from `as_arg_info` and is not used again.
+        unsafe { free_arg_info(&info) };
     }
 
     #[test]
@@ -707,7 +734,8 @@ mod tests {
             match (info, mask) {
                 (Ok(info), Some(mask)) => {
                     assert_eq!(info.type_.type_mask, mask, "{member:?}");
-                    unsafe { drop(CString::from_raw(info.name.cast_mut())) };
+                    // SAFETY: `info` comes from `as_arg_info` and is not used again.
+                    unsafe { free_arg_info(&info) };
                 }
                 (Err(Error::InvalidUnionType(_)), None) => {}
                 (info, mask) => panic!(
@@ -746,7 +774,8 @@ mod tests {
         let r#type = arg_info.type_;
         assert_eq!(r#type.type_mask, 16);
 
-        unsafe { drop(CString::from_raw(arg_info.name.cast_mut())) };
+        // SAFETY: `arg_info` comes from `as_arg_info` and is not used again.
+        unsafe { free_arg_info(&arg_info) };
     }
 
     #[test]
@@ -762,10 +791,8 @@ mod tests {
         let r#type = arg_info.type_;
         assert_eq!(r#type.type_mask, 16);
 
-        unsafe {
-            drop(CString::from_raw(arg_info.name.cast_mut()));
-            drop(CString::from_raw(arg_info.default_value.cast_mut()));
-        }
+        // SAFETY: `arg_info` comes from `as_arg_info` and is not used again.
+        unsafe { free_arg_info(&arg_info) };
     }
 
     #[test]

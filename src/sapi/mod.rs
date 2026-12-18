@@ -21,8 +21,9 @@ use crate::ffi::{
     _zend_file_handle__bindgen_ty_1, ZEND_RESULT_CODE_SUCCESS, php_execute_script,
     zend_destroy_file_handle, zend_file_handle, zend_stream_init_filename,
 };
+use crate::php_eval::Thrown;
 use crate::types::{ZendObject, Zval};
-use crate::zend::{CatchError, ExecutorGlobals, try_catch};
+use crate::zend::{CatchError, CompilerGlobals, ExecutorGlobals, try_catch};
 use std::ffi::{CString, NulError, c_char};
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
@@ -34,9 +35,7 @@ pub use module::{SapiModule, cleanup_sapi_allocations};
 pub use sapi_trait::{Sapi, SapiHeader, SapiHeaders, SendHeadersResult};
 pub use server_vars::ServerVarRegistrar;
 pub use thread::PhpThreadGuard;
-pub use worker::{
-    WorkerError, worker_request_shutdown, worker_request_startup, worker_reset_superglobals,
-};
+pub use worker::{WorkerError, worker_request_shutdown, worker_request_startup};
 
 /// Error of [`eval`] and [`run_script`].
 #[derive(Debug, thiserror::Error)]
@@ -52,9 +51,13 @@ pub enum ScriptError {
     /// The script is not a valid [`CString`]
     #[error("the script is not a valid C string")]
     InvalidEvalString(#[from] NulError),
-    /// Failed to open the script file at the given path
-    #[error("failed to open the script file")]
+    /// The path is not valid UTF-8, on a platform where PHP needs UTF-8
+    /// paths.
+    #[error("the script path is not valid UTF-8")]
     InvalidPath,
+    /// The code called `exit()` or `die()`. Holds the exit status.
+    #[error("the script called exit() with status {0}")]
+    Exit(i32),
     /// The engine did not run the script to completion
     #[error(transparent)]
     CatchError(#[from] CatchError),
@@ -78,8 +81,9 @@ impl ScriptError {
 ///
 /// # Errors
 ///
-/// Returns an error if the path is not a valid C string, or if the script
-/// fails or bails out.
+/// Returns an error if the path contains a NUL byte, or if the script fails.
+/// A missing file and a fatal error stop the engine: then
+/// [`ScriptError::is_bailout`] returns `true`.
 ///
 /// # Example
 ///
@@ -90,13 +94,11 @@ impl ScriptError {
 /// sapi::run_script("index.php").expect("the script failed");
 /// ```
 pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), ScriptError> {
-    let path = match path.as_ref().to_str() {
-        Some(path) => match CString::new(path) {
-            Ok(path) => path,
-            Err(err) => return Err(ScriptError::InvalidEvalString(err)),
-        },
-        None => return Err(ScriptError::InvalidPath),
-    };
+    #[cfg(unix)]
+    let path = std::os::unix::ffi::OsStrExt::as_bytes(path.as_ref().as_os_str());
+    #[cfg(not(unix))]
+    let path = path.as_ref().to_str().ok_or(ScriptError::InvalidPath)?;
+    let path = CString::new(path)?;
 
     let mut file_handle = zend_file_handle {
         #[allow(clippy::used_underscore_items)]
@@ -117,12 +119,17 @@ pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), ScriptError> {
     let exec_result = try_catch(AssertUnwindSafe(|| unsafe {
         php_execute_script(&raw mut file_handle)
     }));
+    #[cfg(not(php82))]
+    let exec_result = exec_result.map(|executed| executed != 0);
 
     unsafe { zend_destroy_file_handle(&raw mut file_handle) }
 
     match exec_result {
         Err(err) => Err(ScriptError::CatchError(err)),
         Ok(true) => Ok(()),
+        Ok(false) if CompilerGlobals::get().unclean_shutdown => {
+            Err(ScriptError::CatchError(CatchError::Bailout))
+        }
         Ok(false) => Err(ScriptError::ExecuteScriptError),
     }
 }
@@ -135,7 +142,12 @@ pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), ScriptError> {
 /// # Errors
 ///
 /// Returns an error if `code` contains a NUL byte, or if the code does not
-/// compile, throws or bails out.
+/// compile, throws or bails out. An uncaught exception gives
+/// [`ScriptError::ExecuteError`] with the exception. `exit()` gives
+/// [`ScriptError::Exit`]. Called from PHP, for example in a
+/// `#[php_function]`, the exception or the `exit()` stays pending and reaches
+/// the PHP caller. With no PHP frame running, the engine has no pending
+/// exception after the call.
 ///
 /// # Example
 ///
@@ -162,11 +174,31 @@ pub fn eval(code: &str) -> Result<Zval, ScriptError> {
         )
     }));
 
+    let in_php_frame = !ExecutorGlobals::get().current_execute_data.is_null();
     match exec_result {
         Err(err) => Err(ScriptError::CatchError(err)),
-        Ok(ZEND_RESULT_CODE_SUCCESS) => Ok(result),
-        Ok(_) => Err(ScriptError::ExecuteError(ExecutorGlobals::take_exception())),
+        Ok(code) => match Thrown::pending() {
+            None if code == ZEND_RESULT_CODE_SUCCESS => Ok(result),
+            Some(Thrown::Exit) => {
+                if !in_php_frame {
+                    ExecutorGlobals::clear_exception();
+                }
+                Err(ScriptError::Exit(ExecutorGlobals::get().exit_status))
+            }
+            _ if in_php_frame => Err(ScriptError::ExecuteError(pending_exception())),
+            _ => Err(ScriptError::ExecuteError(ExecutorGlobals::take_exception())),
+        },
     }
+}
+
+fn pending_exception() -> Option<ZBox<ZendObject>> {
+    let exception = ExecutorGlobals::get().exception;
+    // SAFETY: `EG(exception)` is null or a live object that the engine owns.
+    let exception = unsafe { exception.as_mut() }?;
+    exception.add_ref();
+    // SAFETY: the engine keeps its reference, and the box owns the one added
+    // above.
+    Some(unsafe { ZBox::from_raw(exception) })
 }
 
 #[cfg(all(test, feature = "embed"))]

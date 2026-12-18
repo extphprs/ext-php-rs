@@ -19,12 +19,15 @@ unsafe extern "C" {
 
     pub fn ext_php_rs_sapi_startup();
     pub fn ext_php_rs_sapi_shutdown();
-    pub fn ext_php_rs_sapi_per_thread_init();
+    pub fn ext_php_rs_sapi_per_thread_init() -> bool;
     pub fn ext_php_rs_sapi_per_thread_shutdown();
 
-    pub fn ext_php_rs_worker_request_shutdown();
+    // SAFETY: `src/sapi/worker.c` defines this symbol as an initialized
+    // `const int`, which nothing writes, so a read is a load of a valid `c_int`.
+    pub(crate) safe static ext_php_rs_worker_execution_active: c_int;
+
+    pub fn ext_php_rs_worker_request_shutdown() -> c_int;
     pub fn ext_php_rs_worker_request_startup() -> c_int;
-    pub fn ext_php_rs_worker_reset_superglobals();
 
     #[cfg(php82)]
     pub fn ext_php_rs_php_ini_builder_deinit(builder: *mut php_ini_builder);

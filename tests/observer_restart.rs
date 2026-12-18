@@ -76,6 +76,7 @@ const SCRIPT: &str = "(function () { \
 
 fn run_module_once() -> [usize; 3] {
     let mut sapi = SapiBuilder::new("observer-restart", "Observer restart")
+        .php_ini_ignore(1)
         .build()
         .unwrap();
     let sapi = &raw mut sapi;

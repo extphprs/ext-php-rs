@@ -132,23 +132,46 @@ impl ClassEntry {
 
     /// Returns the iterator for the class for a specific instance
     ///
-    /// Returns [`None`] if there is no associated iterator for the class.
+    /// Returns [`None`] if there is no associated iterator for the class, or
+    /// if `zval` is not an object that is an instance of the class.
     ///
     /// Takes `zval` by mutable reference because the Zend `get_iterator` handler
-    /// may mutate the object it is called on, and the returned iterator aliases
-    /// it for `'a`.
+    /// may mutate the object it is called on. The returned iterator holds its
+    /// own reference to the object and is released when dropped.
     #[must_use]
-    pub fn get_iterator<'a>(
-        &self,
-        zval: &'a mut Zval,
-        by_ref: bool,
-    ) -> Option<&'a mut ZendIterator> {
-        let ptr: *const Self = self;
-        let zval_ptr: *mut Zval = zval;
+    pub fn get_iterator(&self, zval: &mut Zval, by_ref: bool) -> Option<ZBox<ZendIterator>> {
+        let get_iterator = self.get_iterator?;
+        let zval = zval.dereference_mut();
+        if !zval.is_object() {
+            return None;
+        }
+        let ce = zval.object()?.get_class_entry();
+        if !ce.instance_of(self) {
+            return None;
+        }
 
-        let iterator = unsafe { (*ptr).get_iterator?(ptr.cast_mut(), zval_ptr, i32::from(by_ref)) };
+        // SAFETY: `zval` is an `IS_OBJECT` zval whose class is `self` or a
+        // subclass of `self`, so its object has the layout `self`'s handler
+        // reads with `Z_OBJ_P`. The engine passes the object's own class as
+        // the first argument when it calls an inherited handler
+        // (https://github.com/php/php-src/blob/d7edfa9140f0b370262e0b5e115e02ffb5a079de/Zend/zend_interfaces.c#L496-L498).
+        let iterator = unsafe {
+            get_iterator(
+                ptr::from_ref(ce).cast_mut(),
+                ptr::from_mut(zval),
+                i32::from(by_ref),
+            )
+        };
 
-        unsafe { iterator.as_mut() }
+        if iterator.is_null() {
+            return None;
+        }
+
+        // SAFETY: a `get_iterator` handler returns a new iterator whose only
+        // reference the caller owns: `zend_iterator_init` sets its refcount to
+        // 1 (`zend_object_std_init`, Zend/zend_objects.c:31), and every engine
+        // caller releases it with `zend_iterator_dtor`.
+        Some(unsafe { ZBox::from_raw(iterator) })
     }
 
     /// Gets the name of the class.

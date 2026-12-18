@@ -154,3 +154,8 @@ sapi::eval("cal_days_in_month(CAL_GREGORIAN, 2, 2024)"); // int(29)
 - `PhpBinaryBuild` needs PHP 8.2 or later. The `sapi` feature only reads the
   headers of that `php-config`. That PHP needs no embed SAPI and no `libphp`.
 - Windows and cross-compilation are not supported.
+- `ext_php_rs_sapi_startup()` changes the signal handlers of the whole
+  process. It ignores `SIGPIPE`, thus a write to a closed socket returns an
+  error. Zend signals replace the handlers that PHP uses, for example
+  `SIGPROF` for `max_execution_time`. Install your own handlers for other
+  signals only.

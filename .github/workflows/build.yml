@@ -180,6 +180,12 @@ jobs:
         env:
           EXT_PHP_RS_TEST: ""
         run: cargo build --release --features closure,anyhow,runtime,observer --workspace
+      - name: Lint the sapi feature
+        if: matrix.rust == 'stable'
+        run: cargo clippy --release --lib --features sapi -- -W clippy::pedantic -D warnings
+      - name: Check the sapi feature
+        if: matrix.rust != 'stable'
+        run: cargo check --release --lib --features sapi
       # Test
       - name: Test inline examples
         run: cargo test --release --workspace --features closure,anyhow,runtime,observer --no-fail-fast
@@ -700,7 +706,7 @@ jobs:
           USE_TRACKED_ALLOC: "1"
           ASAN_SYMBOLIZER_PATH: ${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-symbolizer
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/.lsan-suppressions.txt
-        run: cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p ext-php-rs --lib --test module_tests --features embed,closure,anyhow,observer
+        run: cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p ext-php-rs --lib --test module_tests --test sapi_tests --test sapi_activate --test sapi_context --test sapi_worker --features embed,closure,anyhow,observer
 
   build-i386:
     name: i386 / ${{ matrix.php }} / ${{ matrix.phpts }}

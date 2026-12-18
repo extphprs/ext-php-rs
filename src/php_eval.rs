@@ -22,7 +22,7 @@
 
 use crate::ffi;
 use crate::types::ZendStr;
-use crate::zend::{CatchError, try_catch};
+use crate::zend::{CatchError, ExecutorGlobals, try_catch};
 use std::mem;
 use std::panic::AssertUnwindSafe;
 
@@ -68,6 +68,11 @@ pub enum PhpEvalError {
 /// Returns [`PhpEvalError::MissingOpenTag`] if the code does not start
 /// with `<?php`. Returns other [`PhpEvalError`] variants if compilation
 /// fails, an exception is thrown, or a fatal error occurs.
+///
+/// Called from PHP, for example in a `#[php_function]`, an uncaught
+/// exception stays pending and reaches the PHP caller. With no PHP frame
+/// running, for example in MINIT, the exception is released. An `exit()`
+/// always stays pending, so the request still ends.
 pub fn execute(code: impl AsRef<[u8]>) -> Result<(), PhpEvalError> {
     let code = strip_bom(code.as_ref());
     let code = strip_php_open_tag(code).ok_or(PhpEvalError::MissingOpenTag)?;
@@ -105,10 +110,37 @@ pub fn execute(code: impl AsRef<[u8]>) -> Result<(), PhpEvalError> {
 
     unsafe { (*eg).error_reporting = prev_error_reporting };
 
+    if Thrown::pending() == Some(Thrown::Exception)
+        && ExecutorGlobals::get().current_execute_data.is_null()
+    {
+        ExecutorGlobals::clear_exception();
+    }
+
     match result {
         Err(CatchError::Panic(message)) => Err(PhpEvalError::Panic(message)),
         Err(_) => Err(PhpEvalError::Bailout),
         Ok(inner) => inner,
+    }
+}
+
+/// What PHP code that just ran left in `EG(exception)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Thrown {
+    /// `exit()` or `die()`, which unwinds the request.
+    Exit,
+    /// An uncaught exception.
+    Exception,
+}
+
+impl Thrown {
+    pub(crate) fn pending() -> Option<Self> {
+        ExecutorGlobals::get().exception().map(|exception| {
+            if exception.is_unwind_exit() {
+                Self::Exit
+            } else {
+                Self::Exception
+            }
+        })
     }
 }
 
@@ -164,10 +196,12 @@ mod tests {
 
     #[test]
     fn test_execute_exception() {
-        Embed::run(|| {
+        let pending = Embed::run(|| {
             let result = execute(b"<?php throw new \\RuntimeException('test');");
             assert!(matches!(result, Err(PhpEvalError::ExecutionFailed)));
+            Some(ExecutorGlobals::has_exception())
         });
+        assert_eq!(pending, Some(false));
     }
 
     #[test]
@@ -180,10 +214,12 @@ mod tests {
 
     #[test]
     fn test_execute_compilation_error() {
-        Embed::run(|| {
+        let pending = Embed::run(|| {
             let result = execute(b"<?php this is not valid php {{{");
             assert!(matches!(result, Err(PhpEvalError::CompilationFailed)));
+            Some(ExecutorGlobals::has_exception())
         });
+        assert_eq!(pending, Some(false));
     }
 
     #[test]

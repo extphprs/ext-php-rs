@@ -60,3 +60,18 @@ class Counter implements Iterator
 assert(iterable_count(new Counter()) === 3);
 assert(iterable_keys_to_string(new Counter()) === '0,1,2');
 assert(iterable_values_to_string(new Counter()) === '0,10,20');
+
+assert(traversable_count(gen()) === 2);
+assert(traversable_count(new Counter()) === 3);
+
+$generator = gen();
+$weak = WeakReference::create($generator);
+assert(iterable_count($generator) === 2);
+unset($generator);
+assert($weak->get() === null, 'an Iterable argument must release its iterator');
+
+$generator = gen();
+$weak = WeakReference::create($generator);
+assert(traversable_count($generator) === 2);
+unset($generator);
+assert($weak->get() === null, 'a ZendIterator argument must release its iterator');

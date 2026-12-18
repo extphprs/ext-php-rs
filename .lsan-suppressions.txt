@@ -1,6 +1,10 @@
-# PHP leaks persistent allocations at embed shutdown by design; php-src's own
-# run-tests gave up on detect_leaks there (run-tests.php:2685).
-leak:libphp
+# PHP leaks persistent allocations made at module startup and shutdown by
+# design; php-src's own run-tests gave up on detect_leaks there
+# (run-tests.php:2685). Only these frames are suppressed, so a leak from a SAPI
+# callback or a request still fails the job.
+leak:php_embed_init
+leak:sapi_startup
+leak:php_embed_shutdown
 # Intentional: these tests trigger a PHP bailout on purpose, so their own
 # locals are never dropped.
 leak:test_memory_leak

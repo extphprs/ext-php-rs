@@ -142,15 +142,16 @@ fn use_clang_of_libclang() {
 /// Generates bindings to the Zend API.
 fn generate_bindings(defines: &[(&str, &str)], includes: &[PathBuf]) -> Result<String> {
     use_clang_of_libclang();
-    let mut bindgen = bindgen::Builder::default();
+    let mut bindgen = bindgen::Builder::default().header("src/wrapper.h");
 
+    // After `wrapper.h`, which must be the first to include `zend.h` on
+    // Windows to get the `vectorcall` ABI of `ZEND_FASTCALL`.
     #[cfg(feature = "sapi")]
     {
         bindgen = bindgen.header("src/sapi/sapi.h");
     }
 
     bindgen = bindgen
-        .header("src/wrapper.h")
         .clang_args(
             includes
                 .iter()

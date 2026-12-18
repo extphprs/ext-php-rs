@@ -77,6 +77,7 @@ fn end_request() {
 fn run_module_once() -> Lifecycle {
     let mut sapi = SapiBuilder::new("sapi-activate", "SAPI activate")
         .activate_function(counting_activate)
+        .php_ini_ignore(1)
         .build()
         .unwrap();
     let sapi = &raw mut sapi;
@@ -138,6 +139,7 @@ fn is_counting_activate(module: &SapiModule) -> bool {
 fn failed_startup_leaves_sapi_handler() -> bool {
     let mut sapi = SapiBuilder::new("sapi-activate", "SAPI activate")
         .activate_function(counting_activate)
+        .php_ini_ignore(1)
         .build()
         .unwrap();
     let sapi = &raw mut sapi;

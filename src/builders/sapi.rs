@@ -12,17 +12,25 @@ use std::{
 
 /// Builder for `SapiModule`s
 ///
+/// The module has no PHP INI defaults and no options. The embed SAPI of PHP
+/// sets `max_execution_time=0` and `SAPI_OPTION_NO_CHDIR`, and this builder
+/// does not: set the INI entries on the module between `sapi_startup` and
+/// `php_module_startup` (see [`IniBuilder`](crate::builders::IniBuilder)), and
+/// the options in `SG(options)` after `sapi_startup`. Without
+/// `SAPI_OPTION_NO_CHDIR`, `php_execute_script` changes the working directory
+/// of the whole process to the directory of the script.
+///
 /// # Example
 ///
 /// ```rust,no_run
-/// use std::ffi::{c_char, c_int, c_void};
+/// use std::ffi::{c_char, c_void};
 /// use ext_php_rs::{
 ///     builders::SapiBuilder,
 ///     ffi::sapi_header_struct
 /// };
 ///
 /// #[unsafe(no_mangle)]
-/// pub extern "C" fn ub_write(str: *const i8, str_length: usize) -> usize {
+/// pub extern "C" fn ub_write(str: *const c_char, str_length: usize) -> usize {
 ///     println!("PHP wrote: {:?}", str);
 ///     str_length
 /// }
@@ -44,7 +52,6 @@ pub struct SapiBuilder {
     module: SapiModule,
     executable_location: Option<String>,
     php_ini_path_override: Option<String>,
-    ini_entries: Option<String>,
 }
 
 impl SapiBuilder {
@@ -99,7 +106,6 @@ impl SapiBuilder {
             },
             executable_location: None,
             php_ini_path_override: None,
-            ini_entries: None,
         }
     }
 
@@ -191,7 +197,7 @@ impl SapiBuilder {
     ///
     /// # Arguments
     ///
-    /// * `func` - The function to be called on shutdown.
+    /// * `func` - The function to be called for each header.
     pub fn send_header_function(mut self, func: SapiSendHeaderFunc) -> Self {
         self.module.send_header = Some(func);
         self
@@ -308,21 +314,6 @@ impl SapiBuilder {
         self
     }
 
-    /// Set the `ini_entries` for this SAPI
-    ///
-    /// `sapi_startup` clears `ini_entries` before copying the module, so entries
-    /// set here only survive on a module that is never started. To hand INI
-    /// entries to PHP, assign `ini_entries` on the module after `sapi_startup`
-    /// and before `php_module_startup`, as php-src's own SAPIs do.
-    ///
-    /// # Parameters
-    ///
-    /// * `entries` - The ini entries.
-    pub fn ini_entries<E: Into<String>>(mut self, entries: E) -> Self {
-        self.ini_entries = Some(entries.into());
-        self
-    }
-
     /// Sets the php ini path override for this SAPI
     ///
     /// # Parameters
@@ -363,27 +354,30 @@ impl SapiBuilder {
         self
     }
 
-    /// Builds the extension and returns a `SapiModule`.
+    /// Builds the `SapiModule`.
     ///
-    /// Returns a result containing the sapi module if successful.
+    /// The module owns copies of the name, the pretty name, the executable
+    /// location and the INI path. `SapiModule` is `Copy`: free them once per
+    /// `build()` result with
+    /// [`cleanup_sapi_allocations`](crate::sapi::cleanup_sapi_allocations).
     ///
     /// # Errors
     ///
-    /// * If name or property name contain null bytes
+    /// * If a name, the executable location or the INI path contains a NUL
+    ///   byte. Nothing is allocated then.
     pub fn build(mut self) -> Result<SapiModule> {
-        self.module.name = CString::new(self.name)?.into_raw();
-        self.module.pretty_name = CString::new(self.pretty_name)?.into_raw();
+        let name = CString::new(self.name)?;
+        let pretty_name = CString::new(self.pretty_name)?;
+        let executable_location = self.executable_location.map(CString::new).transpose()?;
+        let php_ini_path_override = self.php_ini_path_override.map(CString::new).transpose()?;
 
-        if let Some(path) = self.executable_location {
-            self.module.executable_location = CString::new(path)?.into_raw();
+        self.module.name = name.into_raw();
+        self.module.pretty_name = pretty_name.into_raw();
+        if let Some(path) = executable_location {
+            self.module.executable_location = path.into_raw();
         }
-
-        if let Some(entries) = self.ini_entries {
-            self.module.ini_entries = CString::new(entries)?.into_raw();
-        }
-
-        if let Some(path) = self.php_ini_path_override {
-            self.module.php_ini_path_override = CString::new(path)?.into_raw();
+        if let Some(path) = php_ini_path_override {
+            self.module.php_ini_path_override = path.into_raw();
         }
 
         if self.module.send_header.is_none() {
@@ -458,7 +452,12 @@ pub type SapiRegisterServerVariablesFunc = extern "C" fn(vars: *mut Zval);
 pub type SapiLogMessageFunc = extern "C" fn(message: *const c_char, syslog_type_int: c_int);
 
 /// A function to be called when PHP gets the request time
+#[cfg(php82)]
 pub type SapiRequestTimeFunc = extern "C" fn(time: *mut f64) -> c_int;
+
+/// A function to be called when PHP gets the request time
+#[cfg(not(php82))]
+pub type SapiRequestTimeFunc = extern "C" fn() -> f64;
 
 /// A function to be called when PHP terminates the process
 pub type SapiTerminateProcessFunc = extern "C" fn();
@@ -534,8 +533,13 @@ mod test {
     }
     extern "C" fn test_register_server_variables(_vars: *mut Zval) {}
     extern "C" fn test_log_message(_message: *const c_char, _syslog_type_int: c_int) {}
+    #[cfg(php82)]
     extern "C" fn test_get_request_time(_time: *mut f64) -> c_int {
         0
+    }
+    #[cfg(not(php82))]
+    extern "C" fn test_get_request_time() -> f64 {
+        0.0
     }
     extern "C" fn test_terminate_process() {}
     extern "C" fn test_get_target_uid(_uid: *mut uid_t) -> c_int {
@@ -864,31 +868,15 @@ mod test {
         );
     }
 
-    #[cfg(php82)]
     #[test]
-    fn test_sapi_ini_entries() {
-        let mut ini = crate::builders::IniBuilder::new();
-        ini.define("foo=bar").expect("should define ini entry");
-        ini.quoted("memory_limit", "128M")
-            .expect("should add quoted ini entry");
-
-        let sapi = SapiBuilder::new("test", "Test")
-            .ini_entries(ini)
-            .build()
-            .map(CleanupGuard)
-            .expect("should build sapi module");
-
-        assert!(!sapi.ini_entries.is_null());
-        assert_eq!(
-            unsafe { CStr::from_ptr(sapi.ini_entries) },
-            c"foo=bar\nmemory_limit=\"128M\"\n"
-        );
-
-        #[cfg(php83)]
-        let ini_entries = sapi.ini_entries.cast_mut();
-        #[cfg(not(php83))]
-        let ini_entries = sapi.ini_entries;
-        unsafe { drop(CString::from_raw(ini_entries)) };
+    fn build_error_allocates_nothing() {
+        let error = SapiBuilder::new("test", "Te\0st")
+            .executable_location("/usr/bin/php")
+            .build();
+        assert!(matches!(
+            error,
+            Err(crate::error::Error::InvalidCString { .. })
+        ));
     }
 
     #[test]

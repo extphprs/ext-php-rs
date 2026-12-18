@@ -374,24 +374,32 @@ impl SapiModule {
         GlobalReadGuard { globals, guard }
     }
 
-    /// Returns a mutable reference to the PHP executor globals.
+    /// Returns a mutable reference to the global `sapi_module` of PHP.
     ///
-    /// The executor globals are guarded by a [`RwLock`]. There can be multiple
-    /// immutable references at one time but only ever one mutable reference.
-    /// Attempting to retrieve the globals while already holding the global
-    /// guard will lead to a deadlock. Dropping the globals guard will release
-    /// the lock.
+    /// The guard holds a lock that [`Self::get`] also takes. Taking the module
+    /// again on the same thread while a guard is alive deadlocks. The lock does
+    /// not cover the engine: PHP reads `sapi_module` from C on every request
+    /// thread without it.
+    ///
+    /// # Safety
+    ///
+    /// The caller must call this only from MINIT or MSHUTDOWN, while no other
+    /// thread runs PHP code or a request, and must drop the guard before MINIT
+    /// or MSHUTDOWN returns.
     ///
     /// # Panics
     ///
-    /// * If static executor globals are not set
+    /// * If the engine returns a null `sapi_module` pointer.
     #[expect(
         clippy::expect_used,
         reason = "the engine declares these globals statically, so the pointer is valid for the life of the process"
     )]
-    pub fn get_mut() -> GlobalWriteGuard<Self> {
-        // SAFETY: PHP executor globals are statically declared therefore should never
-        // return an invalid pointer.
+    pub unsafe fn get_mut() -> GlobalWriteGuard<Self> {
+        // SAFETY: `ext_php_rs_sapi_module` returns `&sapi_module`, a static of
+        // `main/SAPI.c`, so the pointer is live and aligned for the whole
+        // process. By the `# Safety` contract no other thread reads or writes
+        // it while the returned `&mut` is alive, and the write lock below
+        // excludes every Rust reference made by `get` or `get_mut`.
         let globals = unsafe { ext_php_rs_sapi_module().as_mut() }
             .expect("Static executor globals were invalid");
         let guard = SAPI_MODULE_LOCK.write_arc();
@@ -824,13 +832,24 @@ impl SapiRequestInfo {
         self.argc
     }
 
-    /// Get argv.
+    /// Get the first entry of argv.
+    ///
+    /// Returns `None` when `argc` is 0 or the entry is null.
     #[must_use]
     pub fn argv(&self) -> Option<&str> {
-        if self.argv.is_null() {
+        if self.argc < 1 || self.argv.is_null() {
             return None;
         }
-        unsafe { CStr::from_ptr(*self.argv).to_str().ok() }
+        // SAFETY: a SAPI that sets `argc` > 0 and a non-null `argv` points
+        // `argv` at an array of at least `argc` entries (`main/SAPI.h`, the
+        // C `main` convention), so reading entry 0 stays in bounds.
+        let first = unsafe { *self.argv };
+        if first.is_null() {
+            return None;
+        }
+        // SAFETY: a non-null argv entry is a NUL-terminated string that the
+        // SAPI keeps for the whole request.
+        unsafe { CStr::from_ptr(first).to_str().ok() }
     }
 
     /// Get the protocol number.
@@ -991,6 +1010,27 @@ impl<T> DerefMut for GlobalWriteGuard<T> {
 mod tests {
     use super::*;
     use std::os::raw::c_char;
+
+    #[test]
+    fn argv_skips_null_and_empty_entries() {
+        // SAFETY: all fields of `sapi_request_info` are integers, booleans or
+        // nullable pointers, for which all-zero is valid.
+        let mut info: SapiRequestInfo = unsafe { std::mem::zeroed() };
+        let mut entries: [*mut c_char; 1] = [std::ptr::null_mut()];
+        info.argv = entries.as_mut_ptr();
+
+        info.argc = 1;
+        assert_eq!(info.argv(), None);
+
+        let mut name = *b"php\0";
+        entries[0] = name.as_mut_ptr().cast();
+        info.argv = entries.as_mut_ptr();
+        info.argc = 0;
+        assert_eq!(info.argv(), None);
+
+        info.argc = 1;
+        assert_eq!(info.argv(), Some("php"));
+    }
 
     #[test]
     fn sapi_header_parses_name_and_value() {
