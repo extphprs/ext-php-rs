@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## [0.18.0](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.4...ext-php-rs-v0.18.0) - 2026-12-18
+
+### BREAKING CHANGES
+
+- *(sapi)* [**breaking**] Make custom SAPIs and worker mode sound ([#895](https://github.com/extphprs/ext-php-rs/pull/895)) (by @ptondereau) [[#895](https://github.com/extphprs/ext-php-rs/issues/895)] 
 ## [0.17.4](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.3...ext-php-rs-v0.17.4) - 2026-12-16
 
 ### Added
