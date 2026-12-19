@@ -23,7 +23,7 @@ use std::sync::OnceLock;
 
 use crate::ffi;
 use crate::types::Zval;
-use crate::zend::ExecuteData;
+use crate::zend::{ExecuteData, catch_out_of_memory};
 
 /// Metadata about a function being called.
 #[derive(Debug, Clone)]
@@ -171,9 +171,12 @@ unsafe extern "C" fn observer_fcall_init(
         return empty;
     };
 
-    let info = unsafe { FcallInfo::from_execute_data(execute_data) };
+    let observe = catch_out_of_memory(|| {
+        let info = unsafe { FcallInfo::from_execute_data(execute_data) };
+        observer.should_observe(&info)
+    });
 
-    if observer.should_observe(&info) {
+    if observe == Some(true) {
         ffi::zend_observer_fcall_handlers {
             begin: Some(observer_begin),
             end: Some(observer_end),
@@ -190,7 +193,7 @@ unsafe extern "C" fn observer_begin(execute_data: *mut ffi::zend_execute_data) {
     if let Some(observer) = get_observer()
         && let Some(ex) = unsafe { execute_data.as_ref() }
     {
-        observer.begin(ex);
+        catch_out_of_memory(|| observer.begin(ex));
     }
 }
 
@@ -209,7 +212,7 @@ unsafe extern "C" fn observer_end(
         } else {
             Some(unsafe { &*retval.cast_const().cast::<Zval>() })
         };
-        observer.end(ex, retval_ref);
+        catch_out_of_memory(|| observer.end(ex, retval_ref));
     }
 }
 

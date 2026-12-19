@@ -22,11 +22,12 @@ use crate::{
     error::{Error, Result},
     ffi::{
         GC_IMMUTABLE, ext_php_rs_is_known_valid_utf8, ext_php_rs_set_known_valid_utf8,
-        ext_php_rs_zend_string_init, ext_php_rs_zend_string_release, zend_string,
-        zend_string_init_interned,
+        ext_php_rs_zend_string_finit, ext_php_rs_zend_string_init, ext_php_rs_zend_string_release,
+        zend_string, zend_string_init_interned,
     },
     flags::DataType,
     types::Zval,
+    zend::{fallible_alloc, out_of_memory},
 };
 
 /// A borrowed Zend string.
@@ -59,10 +60,10 @@ impl ZendStr {
     /// * `persistent` - Whether the string should persist through the request
     ///   boundary.
     ///
-    /// # Panics
+    /// # Memory limit
     ///
-    /// Panics if the function was unable to allocate memory for the Zend
-    /// string.
+    /// If a request string does not fit in `memory_limit`, this unwinds to the
+    /// handler boundary, and PHP ends the request with its memory limit error.
     ///
     /// # Safety
     ///
@@ -81,14 +82,25 @@ impl ZendStr {
     /// let php = ZendStr::new([80, 72, 80], false);
     /// ```
     pub fn new(str: impl AsRef<[u8]>, persistent: bool) -> ZBox<Self> {
+        Self::try_new(str, persistent).unwrap_or_else(|| out_of_memory())
+    }
+
+    /// Like [`ZendStr::new`], but returns `None` when a request string does
+    /// not fit in `memory_limit`.
+    pub(crate) fn try_new(str: impl AsRef<[u8]>, persistent: bool) -> Option<ZBox<Self>> {
         let s = str.as_ref();
-        unsafe {
-            ZBox::from_zend_alloc(ext_php_rs_zend_string_init(
-                s.as_ptr().cast(),
-                s.len(),
-                persistent,
-            ))
-        }
+        // SAFETY: `s` is valid for `s.len()` bytes, and a slice is too short
+        // for its length plus the string header to overflow. Both helpers
+        // return a string that the caller owns, or null.
+        let ptr = unsafe {
+            if persistent {
+                ext_php_rs_zend_string_init(s.as_ptr().cast(), s.len(), true)
+            } else {
+                ext_php_rs_zend_string_finit(s.as_ptr().cast(), s.len(), fallible_alloc())
+            }
+        };
+        // SAFETY: a non-null result is a valid `zend_string`.
+        ptr::NonNull::new(ptr).map(|ptr| unsafe { ZBox::from_raw(ptr.as_ptr()) })
     }
 
     /// Creates a new Zend string from a [`CStr`].
@@ -99,10 +111,9 @@ impl ZendStr {
     /// * `persistent` - Whether the string should persist through the request
     ///   boundary.
     ///
-    /// # Panics
+    /// # Memory limit
     ///
-    /// Panics if the function was unable to allocate memory for the Zend
-    /// string.
+    /// See [`ZendStr::new`].
     ///
     /// # Safety
     ///
@@ -123,13 +134,7 @@ impl ZendStr {
     /// ```
     #[must_use]
     pub fn from_c_str(str: &CStr, persistent: bool) -> ZBox<Self> {
-        unsafe {
-            ZBox::from_zend_alloc(ext_php_rs_zend_string_init(
-                str.as_ptr(),
-                str.to_bytes().len() as _,
-                persistent,
-            ))
-        }
+        Self::new(str.to_bytes(), persistent)
     }
 
     /// Creates a new interned Zend string from a slice of bytes.

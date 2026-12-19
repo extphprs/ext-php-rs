@@ -14,7 +14,7 @@ use crate::{
     },
     flags::ClassFlags,
     types::{ZendLong, ZendObject, ZendStr, Zval},
-    zend::{ClassEntry, ExecutorGlobals, ce},
+    zend::{ClassEntry, ExecutorGlobals, ce, has_pending_oom},
 };
 
 /// Result type with the error variant as a [`PhpException`].
@@ -101,10 +101,13 @@ impl PhpException {
         self
     }
 
-    /// Throws the exception. Always leaves an exception pending in the engine.
+    /// Throws the exception. Always leaves an exception pending in the engine,
+    /// unless the engine has queued or raised its memory limit error.
     ///
     /// Does nothing if an exception is already pending: the engine propagates
     /// that one, and throwing over it would discard its class and stack trace.
+    /// Does nothing after the memory limit error either: the engine ends the
+    /// request with that error.
     ///
     /// When the exception itself cannot be thrown (an interface or abstract
     /// class, a message containing a NUL byte, or an attached value that is not
@@ -113,7 +116,7 @@ impl PhpException {
     /// PHP rather than to the Rust caller, which sits inside an `extern "C"`
     /// frame with no way to propagate it.
     pub fn throw(self) {
-        if ExecutorGlobals::has_exception() {
+        if ExecutorGlobals::has_exception() || has_pending_oom() {
             return;
         }
 
@@ -126,7 +129,9 @@ impl PhpException {
             ex,
             object,
         } = self;
-        let zend_message = ZendStr::new(&message, false);
+        let Some(zend_message) = ZendStr::try_new(&message, false) else {
+            return;
+        };
         drop(message);
 
         let result = match object {
@@ -139,7 +144,9 @@ impl PhpException {
             let message = String::from_utf8_lossy(zend_message.as_bytes()).replace('\0', "\\0");
             let fallback = format!("cannot throw {class}: {err}; original message: {message}");
             drop(message);
-            let zend_fallback = ZendStr::new(&fallback, false);
+            let Some(zend_fallback) = ZendStr::try_new(&fallback, false) else {
+                return;
+            };
             drop(fallback);
             let _ = throw_zend_str(ce::error(), 0, &zend_fallback);
         }

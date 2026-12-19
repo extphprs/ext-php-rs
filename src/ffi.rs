@@ -19,6 +19,38 @@ unsafe extern "C" {
         persistent: bool,
     ) -> *mut zend_string;
     pub fn ext_php_rs_zend_string_release(zs: *mut zend_string);
+    pub fn ext_php_rs_zend_string_finit(
+        str_: *const c_char,
+        len: usize,
+        fallible: bool,
+    ) -> *mut zend_string;
+    pub fn ext_php_rs_zend_has_oom() -> bool;
+    pub fn ext_php_rs_zend_handle_oom();
+    pub fn ext_php_rs_zend_hash_update(
+        ht: *mut HashTable,
+        key: *mut zend_string,
+        value: *mut zval,
+        fallible: bool,
+    ) -> *mut zval;
+    pub fn ext_php_rs_zend_hash_str_update(
+        ht: *mut HashTable,
+        key: *const c_char,
+        len: usize,
+        value: *mut zval,
+        fallible: bool,
+    ) -> *mut zval;
+    pub fn ext_php_rs_zend_hash_index_update(
+        ht: *mut HashTable,
+        h: zend_ulong,
+        value: *mut zval,
+        fallible: bool,
+    ) -> *mut zval;
+    pub fn ext_php_rs_zend_hash_next_index_insert(
+        ht: *mut HashTable,
+        value: *mut zval,
+        fallible: bool,
+        nomem: *mut bool,
+    ) -> *mut zval;
     pub fn ext_php_rs_is_known_valid_utf8(zs: *const zend_string) -> bool;
     pub fn ext_php_rs_set_known_valid_utf8(zs: *mut zend_string);
 

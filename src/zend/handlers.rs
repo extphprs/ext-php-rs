@@ -20,7 +20,7 @@ use crate::{
     gc::GcRoots,
     internal::property::PropertyDescriptor,
     types::{ZendClassObject, ZendHashTable, ZendObject, ZendStr, Zval},
-    zend::{ExecutorGlobals, catch_panic},
+    zend::{ExecutorGlobals, catch_out_of_memory, catch_panic},
 };
 
 /// `ZEND_UNCOMPARABLE`, the `compare` handler's result for objects that cannot
@@ -158,12 +158,13 @@ impl ZendObjectHandlers {
             // Manually drop the object as we don't want to free the underlying memory.
             // A panic in the user's `Drop` must not escape this `extern "C"` frame, and
             // no exception can be thrown here: this also runs from the collector and at
-            // shutdown. Report it as a warning and keep freeing the object.
+            // shutdown. Report it as a warning and keep freeing the object. The
+            // engine reports an out-of-memory unwind itself.
             // SAFETY: the refcount reached zero, so only guards a bailout skipped
             // remain, and they are never used again. The value is moved out first:
             // a `Drop` that reaches `$this` through PHP sees an uninitialized object.
             let dropped = catch_unwind(AssertUnwindSafe(|| {
-                drop(unsafe { obj.take_unguarded() });
+                catch_out_of_memory(|| drop(unsafe { obj.take_unguarded() }));
             }));
             if let Err(payload) = dropped {
                 let message = payload

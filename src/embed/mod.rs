@@ -125,7 +125,7 @@ impl Embed {
             Ok(r) => r,
             Err(err) => {
                 // we resume the panic here so it can be caught correctly by the test framework
-                resume_unwind(err);
+                resume_unwind(crate::zend::public_payload(err));
             }
         }
     }

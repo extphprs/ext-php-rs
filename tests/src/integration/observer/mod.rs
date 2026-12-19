@@ -5,7 +5,32 @@ use ext_php_rs::ffi;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
 use ext_php_rs::zend::ExecuteData;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+/// Sizes of the PHP string that each observer builds on its next call, for
+/// the tests of an observer at `memory_limit`.
+static ALLOCATE: [AtomicUsize; 4] = [
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+];
+
+#[php_function]
+pub fn observer_test_allocate(observer: &str, size: usize) {
+    let index = ["fcall", "error", "exception", "statement"]
+        .iter()
+        .position(|name| *name == observer)
+        .expect("unknown observer");
+    ALLOCATE[index].store(size, Ordering::Relaxed);
+}
+
+fn allocate(index: usize) {
+    let size = ALLOCATE[index].swap(0, Ordering::Relaxed);
+    if size > 0 {
+        drop(ext_php_rs::types::ZendStr::new(vec![b'o'; size], false));
+    }
+}
 
 // ============================================================================
 // Function Call Observer Tests
@@ -41,6 +66,7 @@ impl FcallObserver for TestObserver {
     }
 
     fn begin(&self, _execute_data: &ExecuteData) {
+        allocate(0);
         self.call_count.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -152,6 +178,7 @@ impl ErrorObserver for TestErrorObserver {
     }
 
     fn on_error(&self, error: &ErrorInfo) {
+        allocate(1);
         if ErrorType::Warning.contains(error.error_type)
             || ErrorType::UserWarning.contains(error.error_type)
         {
@@ -299,6 +326,7 @@ impl TestExceptionObserver {
 
 impl ExceptionObserver for TestExceptionObserver {
     fn on_exception(&self, exception: &ExceptionInfo) {
+        allocate(2);
         self.exception_count.fetch_add(1, Ordering::Relaxed);
         self.last_class
             .write()
@@ -446,6 +474,7 @@ impl ZendExtensionHandler for TestZendExtHandler {
     }
 
     fn on_statement(&self, _execute_data: &ExecuteData) {
+        allocate(3);
         get_or_init_zend_ext_state()
             .statement_count
             .fetch_add(1, Ordering::Relaxed);
@@ -540,6 +569,7 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(observer_test_get_call_count))
         .function(wrap_function!(observer_test_get_end_count))
         .function(wrap_function!(observer_test_reset))
+        .function(wrap_function!(observer_test_allocate))
         // Error observer functions
         .function(wrap_function!(error_observer_test_get_error_count))
         .function(wrap_function!(error_observer_test_get_warning_count))

@@ -62,10 +62,12 @@ pub use module_globals::{ModuleGlobal, ModuleGlobals};
 pub use observer::{FcallInfo, FcallObserver};
 pub use output::{OutputHandlerFlags, OutputOp, start_output_handler};
 pub use streams::*;
-pub(crate) use try_catch::catch_panic;
 pub use try_catch::{CatchError, bailout, run_handler, try_catch, try_catch_first};
 #[cfg(feature = "embed")]
-pub(crate) use try_catch::{CatchFrame, panic_wrapper};
+pub(crate) use try_catch::{CatchFrame, panic_wrapper, public_payload};
+pub(crate) use try_catch::{
+    catch_out_of_memory, catch_panic, fallible_alloc, has_pending_oom, out_of_memory, panic_message,
+};
 #[cfg(feature = "observer")]
 pub use zend_extension::{ZendExtensionBuilder, ZendExtensionHandler};
 

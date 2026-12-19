@@ -48,6 +48,13 @@
 
 zend_string *ext_php_rs_zend_string_init(const char *str, size_t len, bool persistent);
 void ext_php_rs_zend_string_release(zend_string *zs);
+zend_string *ext_php_rs_zend_string_finit(const char *str, size_t len, bool fallible);
+bool ext_php_rs_zend_has_oom();
+void ext_php_rs_zend_handle_oom();
+zval *ext_php_rs_zend_hash_update(HashTable *ht, zend_string *key, zval *value, bool fallible);
+zval *ext_php_rs_zend_hash_str_update(HashTable *ht, const char *key, size_t len, zval *value, bool fallible);
+zval *ext_php_rs_zend_hash_index_update(HashTable *ht, zend_ulong h, zval *value, bool fallible);
+zval *ext_php_rs_zend_hash_next_index_insert(HashTable *ht, zval *value, bool fallible, bool *nomem);
 bool ext_php_rs_is_known_valid_utf8(const zend_string *zs);
 void ext_php_rs_set_known_valid_utf8(zend_string *zs);
 

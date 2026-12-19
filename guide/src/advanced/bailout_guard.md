@@ -1,10 +1,9 @@
 # Bailout Guard
 
 A bailout is a jump that the engine makes with `longjmp` when it cannot continue.
-A fatal error, `memory_limit` exhaustion, or `E_USER_ERROR` cause a bailout. The
-jump skips the Rust frames between the error and the catch point. Rust does not
-run the destructors of the values in those frames. File handles, connections, and
-locks leak.
+A fatal error or `E_USER_ERROR` cause a bailout. The jump skips the Rust frames
+between the error and the catch point. Rust does not run the destructors of the
+values in those frames. File handles, connections, and locks leak.
 
 On Windows, the MSVC `longjmp` unwinds the Rust frames and their destructors
 run. Do not rely on this. Linux and macOS skip them.
@@ -123,6 +122,54 @@ PHP code that `outer_function` calls can call a second exported Rust function.
 If that function bails out, its own `try_catch` drops only its own guards. Then
 it triggers the bailout again. The frame of `outer_function` drops
 `_outer_resource`.
+
+## The memory limit
+
+PHP does not bail out at `memory_limit`. ext-php-rs builds a PHP string or
+array with the fallible allocation API (`zend_string_falloc`,
+`zend_hash_fupdate`). An allocation that does not fit in `memory_limit` fails.
+
+```rust,ignore
+use ext_php_rs::{boxed::ZBox, prelude::*, types::ZendHashTable};
+use std::fs::File;
+
+#[php_function]
+pub fn rows(count: usize) -> ZBox<ZendHashTable> {
+    let _file = File::open("data.txt").unwrap();
+
+    let mut rows = ZendHashTable::new();
+    for _ in 0..count {
+        let _ = rows.push("x".repeat(1 << 20));
+    }
+    rows
+}
+```
+
+```php
+ini_set('memory_limit', '16M');
+
+count(rows(4)); // int(4)
+rows(64);       // Fatal error: Allowed memory size of 16777216 bytes exhausted
+```
+
+The rows of the second call do not fit in the limit. The `push` that fails
+unwinds the function like a panic, and Rust drops `_file`. PHP then ends the
+request with its memory limit error. No `BailoutGuard` is necessary.
+
+ext-php-rs converts a return value after the function returns. That conversion
+fails in the same way.
+
+- The unwind needs `panic = "unwind"`, which is the default. With
+  `panic = "abort"`, ext-php-rs does not use the fallible API. The allocation
+  then succeeds past `memory_limit`, and PHP raises the error when the function
+  returns. A value that passes PHP's hard limit ends the process.
+- A `std::sync::Mutex` that the function holds is poisoned, like after a panic.
+- A destructor that runs during the unwind can still build a PHP value. That
+  allocation succeeds past `memory_limit`.
+- Rust memory does not count toward `memory_limit`. In the example, PHP does not
+  see the `String` that `"x".repeat(1 << 20)` returns.
+- The build takes the API from the PHP headers. An extension that you build
+  with the API does not load in a PHP without it.
 
 ## Catching a bailout yourself
 

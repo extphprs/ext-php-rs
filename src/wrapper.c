@@ -16,6 +16,108 @@ void ext_php_rs_zend_string_release(zend_string *zs) {
   zend_string_release(zs);
 }
 
+zend_string *ext_php_rs_zend_string_finit(const char *str, size_t len, bool fallible) {
+#ifdef HASH_FALLIBLE
+  if (fallible && len > 1) {
+    zend_string *zs = zend_string_falloc(len, false, true);
+    if (zs != NULL) {
+      memcpy(ZSTR_VAL(zs), str, len);
+      ZSTR_VAL(zs)[len] = '\0';
+    }
+    return zs;
+  }
+#else
+  (void) fallible;
+#endif
+  return ext_php_rs_zend_string_init(str, len, false);
+}
+
+bool ext_php_rs_zend_has_oom() {
+#ifdef HASH_FALLIBLE
+  return ZEND_HAS_OOM();
+#else
+  return false;
+#endif
+}
+
+void ext_php_rs_zend_handle_oom() {
+#ifdef HASH_FALLIBLE
+  // Without a PHP frame the engine would bail out.
+  if (EG(current_execute_data) != NULL) {
+    zend_handle_delayed_oom();
+  }
+#endif
+}
+
+#ifdef HASH_FALLIBLE
+static zval *ext_php_rs_hash_result(zval *zv) {
+  return zv == HASH_NOMEM ? NULL : zv;
+}
+#endif
+
+zval *ext_php_rs_zend_hash_update(HashTable *ht, zend_string *key, zval *value, bool fallible) {
+#ifdef HASH_FALLIBLE
+  if (fallible) {
+    return ext_php_rs_hash_result(zend_hash_fupdate(ht, key, value));
+  }
+#else
+  (void) fallible;
+#endif
+  return zend_hash_update(ht, key, value);
+}
+
+zval *ext_php_rs_zend_hash_str_update(HashTable *ht, const char *key, size_t len, zval *value, bool fallible) {
+#ifdef HASH_FALLIBLE
+  // The key of a persistent table must be persistent too.
+  if (fallible && !(GC_FLAGS(ht) & IS_ARRAY_PERSISTENT)) {
+    zval *zv = zend_hash_str_find(ht, key, len);
+    if (zv != NULL) {
+      // What zend_hash_str_update does for a key that exists.
+      if (ht->pDestructor != NULL) {
+        ht->pDestructor(zv);
+      }
+      ZVAL_COPY_VALUE(zv, value);
+      return zv;
+    }
+    zend_string *zkey = ext_php_rs_zend_string_finit(key, len, true);
+    if (zkey == NULL) {
+      return NULL;
+    }
+    zv = ext_php_rs_hash_result(zend_hash_fadd_new(ht, zkey, value));
+    zend_string_release(zkey);
+    return zv;
+  }
+#else
+  (void) fallible;
+#endif
+  return zend_hash_str_update(ht, key, len, value);
+}
+
+zval *ext_php_rs_zend_hash_index_update(HashTable *ht, zend_ulong h, zval *value, bool fallible) {
+#ifdef HASH_FALLIBLE
+  if (fallible) {
+    return ext_php_rs_hash_result(zend_hash_index_fupdate(ht, h, value));
+  }
+#else
+  (void) fallible;
+#endif
+  return zend_hash_index_update(ht, h, value);
+}
+
+zval *ext_php_rs_zend_hash_next_index_insert(HashTable *ht, zval *value, bool fallible, bool *nomem) {
+  *nomem = false;
+#ifdef HASH_FALLIBLE
+  if (fallible) {
+    zval *zv = zend_hash_next_index_finsert(ht, value);
+    *nomem = zv == HASH_NOMEM;
+    return ext_php_rs_hash_result(zv);
+  }
+#else
+  (void) fallible;
+#endif
+  return zend_hash_next_index_insert(ht, value);
+}
+
 bool ext_php_rs_is_known_valid_utf8(const zend_string *zs) {
   return GC_FLAGS(zs) & IS_STR_VALID_UTF8;
 }

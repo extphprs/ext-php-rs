@@ -118,6 +118,7 @@ pub fn execute(code: impl AsRef<[u8]>) -> Result<(), PhpEvalError> {
 
     match result {
         Err(CatchError::Panic(message)) => Err(PhpEvalError::Panic(message)),
+        Err(CatchError::OutOfMemory) => crate::zend::out_of_memory(),
         Err(_) => Err(PhpEvalError::Bailout),
         Ok(inner) => inner,
     }

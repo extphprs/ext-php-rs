@@ -20,6 +20,7 @@ pub mod interface;
 pub mod iterable;
 pub mod iterator;
 pub mod magic_method;
+pub mod memory_limit;
 pub mod module_globals;
 pub mod nullable;
 pub mod number;
@@ -243,19 +244,25 @@ mod test {
         true
     }
 
-    /// Runs the script in a real `php` subprocess, panics unless it exits
-    /// successfully, and returns what it wrote to stderr.
-    pub fn run_php_capturing_stderr(file: &str) -> String {
+    /// Runs the script in a real `php` subprocess and returns its exit status
+    /// and output.
+    pub fn run_php_output(file: &str) -> std::process::Output {
         setup();
         let path = get_extension_path();
-        let output = Command::new(find_php().expect("Could not find PHP executable"))
+        Command::new(find_php().expect("Could not find PHP executable"))
             .arg(format!("-dextension={path}"))
             .arg("-dassert.active=1")
             .arg("-dassert.exception=1")
             .arg("-dzend.assertions=1")
             .arg(format!("src/integration/{file}"))
             .output()
-            .expect("failed to run php file");
+            .expect("failed to run php file")
+    }
+
+    /// Runs the script in a real `php` subprocess, panics unless it exits
+    /// successfully, and returns what it wrote to stderr.
+    pub fn run_php_capturing_stderr(file: &str) -> String {
+        let output = run_php_output(file);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(
             output.status.success(),

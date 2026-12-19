@@ -329,7 +329,7 @@ impl ClassBuilder {
             // calling the constructor, then immediately accesses properties.
             // Without default initialization, accessing properties on uninitialized
             // objects would panic.
-            if let Some(instance) = T::default_init() {
+            if let Some(instance) = crate::zend::catch_out_of_memory(T::default_init).flatten() {
                 // `ce` is `T`'s class or a PHP subclass of it: the object is one
                 // of the class `new` names.
                 let obj = ZendClassObject::<T>::new_in(instance, unsafe { ce.as_ref() }).into_raw();

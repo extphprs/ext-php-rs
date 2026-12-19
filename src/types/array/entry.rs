@@ -30,13 +30,9 @@ use crate::error::Error;
 use crate::{
     convert::IntoZval,
     error::Result,
-    ffi::{
-        zend_hash_find, zend_hash_index_find, zend_hash_index_update, zend_hash_str_find,
-        zend_hash_str_update, zend_hash_update, zend_ulong,
-    },
+    ffi::{zend_hash_find, zend_hash_index_find, zend_hash_str_find, zend_ulong},
     types::Zval,
 };
-use std::mem::ManuallyDrop;
 
 /// A view into a single entry in a [`ZendHashTable`], which may either be vacant or
 /// occupied.
@@ -604,33 +600,12 @@ fn insert_value<'a, V: IntoZval>(
     ht: &'a mut ZendHashTable,
     value: V,
 ) -> Result<&'a mut Zval> {
-    // Wrap in ManuallyDrop to prevent drop from freeing the underlying data -
-    // ownership is transferred to the hash table via shallow copy
-    let mut val = ManuallyDrop::new(value.into_zval(false)?);
-    match key {
-        ArrayKey::Long(index) => unsafe {
-            #[allow(clippy::cast_sign_loss)]
-            zend_hash_index_update(ht, *index as zend_ulong, &raw mut *val)
-                .as_mut()
-                .ok_or(Error::InvalidPointer)
-        },
-        ArrayKey::String(key) => unsafe {
-            zend_hash_str_update(ht, key.as_ptr().cast(), key.len(), &raw mut *val)
-                .as_mut()
-                .ok_or(Error::InvalidPointer)
-        },
-        ArrayKey::Str(key) => unsafe {
-            zend_hash_str_update(ht, key.as_ptr().cast(), key.len(), &raw mut *val)
-                .as_mut()
-                .ok_or(Error::InvalidPointer)
-        },
-        ArrayKey::ZendString(key) => unsafe {
-            // zend_hash_update does the addref itself for non-interned strings.
-            zend_hash_update(ht, key.as_ptr().cast_mut(), &raw mut *val)
-                .as_mut()
-                .ok_or(Error::InvalidPointer)
-        },
-    }
+    let mut val = value.into_zval(false)?;
+    // SAFETY: `val` is a live zval. The table holds its value when
+    // `update_raw` returns, so `val` gives it up without a destructor run.
+    let slot = unsafe { ht.update_raw(key, &raw mut val).as_mut() }.ok_or(Error::InvalidPointer)?;
+    val.release();
+    Ok(slot)
 }
 
 #[cfg(test)]
