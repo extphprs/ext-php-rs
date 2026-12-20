@@ -22,8 +22,9 @@
 use std::sync::OnceLock;
 
 use crate::ffi;
+use crate::flags::FunctionType;
 use crate::types::Zval;
-use crate::zend::{ExecuteData, catch_out_of_memory};
+use crate::zend::{ClassEntry, ExecuteData, catch_out_of_memory};
 
 /// Metadata about a function being called.
 #[derive(Debug, Clone)]
@@ -82,51 +83,34 @@ static OBSERVER_INSTANCE: OnceLock<Box<dyn FcallObserver + Send + Sync>> = OnceL
 impl FcallInfo<'_> {
     /// # Safety
     ///
-    /// `execute_data` must be a valid pointer.
-    pub(crate) unsafe fn from_execute_data(
-        execute_data: *mut ffi::zend_execute_data,
-    ) -> FcallInfo<'static> {
-        if execute_data.is_null() {
+    /// `execute_data` is null or points to a live call frame whose `func`
+    /// is null or a live `zend_function`. That function, its scope and its
+    /// names stay alive for `'a`.
+    pub(crate) unsafe fn from_execute_data<'a>(
+        execute_data: *const ffi::zend_execute_data,
+    ) -> FcallInfo<'a> {
+        // SAFETY: by the contract, `execute_data` is null or a live frame whose
+        // `func` is null or a live function.
+        let Some(func) = (unsafe { execute_data.as_ref() }).and_then(ExecuteData::function) else {
             return FcallInfo::empty();
-        }
-
-        let func = unsafe { (*execute_data).func };
-        if func.is_null() {
-            return FcallInfo::empty();
-        }
-
-        let common = unsafe { &(*func).common };
-        let func_type = common.type_;
-        #[allow(clippy::cast_possible_truncation)]
-        let is_internal = func_type == ffi::ZEND_INTERNAL_FUNCTION as u8;
-
-        let function_name = if common.function_name.is_null() {
-            None
-        } else {
-            unsafe { zend_string_to_str(common.function_name) }
         };
+        let is_internal = matches!(func.function_type(), Ok(FunctionType::Internal));
 
-        let class_name = if common.scope.is_null() {
-            None
-        } else {
-            let ce = unsafe { &*common.scope };
-            if ce.name.is_null() {
-                None
-            } else {
-                unsafe { zend_string_to_str(ce.name) }
-            }
-        };
+        // SAFETY: `common` is the prefix that every `zend_function` member
+        // shares. The function name lives as long as the function, which the
+        // contract keeps alive for `'a`.
+        let function_name = unsafe { zend_str(func.common.function_name) };
+        // SAFETY: the scope lives as long as the function.
+        let class_name = unsafe { func.common.scope.as_ref() }.and_then(ClassEntry::name);
 
         let (filename, lineno) = if is_internal {
             (None, 0)
         } else {
-            let op_array = unsafe { &(*func).op_array };
-            let filename = if op_array.filename.is_null() {
-                None
-            } else {
-                unsafe { zend_string_to_str(op_array.filename) }
-            };
-            (filename, op_array.line_start)
+            // SAFETY: a function that is not internal is a user function, so
+            // `op_array` is the active member. Its file name lives as long as
+            // the function.
+            let op_array = unsafe { &func.op_array };
+            (unsafe { zend_str(op_array.filename) }, op_array.line_start)
         };
 
         FcallInfo {
@@ -139,17 +123,16 @@ impl FcallInfo<'_> {
     }
 }
 
+/// Borrows a `zend_string` as UTF-8, or `None` if it is null or not UTF-8.
+///
 /// # Safety
 ///
-/// Pointer must be valid and string must be valid UTF-8.
-unsafe fn zend_string_to_str(zs: *mut ffi::zend_string) -> Option<&'static str> {
-    if zs.is_null() {
-        return None;
-    }
-    let len = unsafe { (*zs).len };
-    let ptr = unsafe { (*zs).val.as_ptr() };
-    let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
-    std::str::from_utf8(slice).ok()
+/// `zs` is null or points to a live `zend_string` whose bytes nothing changes
+/// for `'a`.
+pub(crate) unsafe fn zend_str<'a>(zs: *const ffi::zend_string) -> Option<&'a str> {
+    // SAFETY: by the contract, `zs` is null or a live `zend_string`.
+    let zs = unsafe { zs.as_ref() }?;
+    std::str::from_utf8(zs.as_bytes()).ok()
 }
 
 fn get_observer() -> Option<&'static (dyn FcallObserver + Send + Sync)> {
@@ -172,6 +155,8 @@ unsafe extern "C" fn observer_fcall_init(
     };
 
     let observe = catch_out_of_memory(|| {
+        // SAFETY: the engine passes the frame it installs handlers for. Its
+        // function and names outlive this call.
         let info = unsafe { FcallInfo::from_execute_data(execute_data) };
         observer.should_observe(&info)
     });
@@ -190,6 +175,7 @@ unsafe extern "C" fn observer_fcall_init(
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn observer_begin(execute_data: *mut ffi::zend_execute_data) {
+    // SAFETY: the engine passes the live frame that begins.
     if let Some(observer) = get_observer()
         && let Some(ex) = unsafe { execute_data.as_ref() }
     {
@@ -204,14 +190,12 @@ unsafe extern "C" fn observer_end(
     execute_data: *mut ffi::zend_execute_data,
     retval: *mut ffi::zval,
 ) {
+    // SAFETY: the engine passes the live frame that ends, and `retval` is
+    // null or an initialized zval of that frame that outlives this call.
     if let Some(observer) = get_observer()
         && let Some(ex) = unsafe { execute_data.as_ref() }
     {
-        let retval_ref = if retval.is_null() {
-            None
-        } else {
-            Some(unsafe { &*retval.cast_const().cast::<Zval>() })
-        };
+        let retval_ref = unsafe { retval.cast_const().cast::<Zval>().as_ref() };
         catch_out_of_memory(|| observer.end(ex, retval_ref));
     }
 }
@@ -228,12 +212,16 @@ pub(crate) fn register_fcall_observer_factory(factory: ObserverFactory) {
 
 /// # Safety
 ///
-/// Must be called during MINIT phase only.
+/// The caller runs in the MINIT of a module that the engine loads at startup
+/// (`MODULE_PERSISTENT`): `zend_observer_post_startup` sizes the observer
+/// slots from the handlers registered by then.
 pub(crate) unsafe fn observer_startup() {
     let Some(factory) = OBSERVER_FACTORY.get() else {
         return;
     };
     OBSERVER_INSTANCE.get_or_init(factory);
+    // SAFETY: by the contract, this runs before `zend_observer_post_startup`
+    // on the startup thread.
     unsafe { ffi::zend_observer_fcall_register(Some(observer_fcall_init)) };
 }
 

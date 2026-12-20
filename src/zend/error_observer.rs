@@ -28,7 +28,8 @@ use std::sync::OnceLock;
 
 use crate::ffi;
 pub use crate::flags::ErrorType;
-use crate::zend::catch_out_of_memory;
+use crate::zend::observer::{FcallInfo, zend_str};
+use crate::zend::{ExecuteData, catch_out_of_memory};
 
 /// A single frame in a PHP backtrace.
 #[derive(Debug, Clone)]
@@ -39,79 +40,52 @@ pub struct BacktraceFrame {
     pub class: Option<String>,
     /// Source file.
     pub file: Option<String>,
-    /// Line number.
+    /// Line number (0 for internal functions).
     pub line: u32,
 }
 
 impl BacktraceFrame {
     /// # Safety
     ///
-    /// `execute_data` must be a valid pointer.
-    pub(crate) unsafe fn from_execute_data(
-        execute_data: *const ffi::zend_execute_data,
-    ) -> Option<Self> {
-        if execute_data.is_null() {
-            return None;
-        }
-
-        let ex = unsafe { &*execute_data };
-        let func = ex.func;
-        if func.is_null() {
-            return Some(Self {
-                function: None,
-                class: None,
-                file: None,
-                line: 0,
-            });
-        }
-
-        let common = unsafe { &(*func).common };
-
-        let function = if common.function_name.is_null() {
-            None
+    /// `ex` is a live call frame whose `func` is null or a live
+    /// `zend_function`. For a user function, `opline` is null or points into
+    /// that function's opcodes.
+    pub(crate) unsafe fn from_execute_data(ex: &ExecuteData) -> Self {
+        // SAFETY: the contract of this function covers the frame and its
+        // function, and the owned copies below end the borrow of the names.
+        let info = unsafe { FcallInfo::from_execute_data(ex) };
+        // The engine never writes the `opline` of an internal function's frame.
+        let line = if info.is_internal || ex.function().is_none() {
+            info.lineno
         } else {
-            unsafe { zend_string_to_string(common.function_name) }
+            // SAFETY: by the contract, a user frame's `opline` is null or
+            // points into its opcodes.
+            unsafe { ex.opline.as_ref() }.map_or(info.lineno, |op| op.lineno)
         };
 
-        let class = if common.scope.is_null() {
-            None
-        } else {
-            let ce = unsafe { &*common.scope };
-            if ce.name.is_null() {
-                None
-            } else {
-                unsafe { zend_string_to_string(ce.name) }
-            }
-        };
-
-        #[allow(clippy::cast_possible_truncation)]
-        let is_internal = common.type_ == ffi::ZEND_INTERNAL_FUNCTION as u8;
-
-        let (file, line) = if is_internal {
-            (None, ex.opline as u32)
-        } else {
-            let op_array = unsafe { &(*func).op_array };
-            let file = if op_array.filename.is_null() {
-                None
-            } else {
-                unsafe { zend_string_to_string(op_array.filename) }
-            };
-            // Use current opline if available, otherwise use function start line
-            let line = if ex.opline.is_null() {
-                op_array.line_start
-            } else {
-                unsafe { (*ex.opline).lineno }
-            };
-            (file, line)
-        };
-
-        Some(Self {
-            function,
-            class,
-            file,
+        Self {
+            function: info.function_name.map(String::from),
+            class: info.class_name.map(String::from),
+            file: info.filename.map(String::from),
             line,
-        })
+        }
     }
+}
+
+/// Walks the call stack of the current thread.
+pub(crate) fn current_backtrace() -> Option<Vec<BacktraceFrame>> {
+    // SAFETY: reads the executor globals of the calling thread.
+    let eg = unsafe { crate::ffi::ext_php_rs_executor_globals().as_ref()? };
+    // SAFETY: `EG(current_execute_data)` is null or the live top frame.
+    let top = unsafe { eg.current_execute_data.as_ref() };
+    let frames: Vec<_> = std::iter::successors(top, |ex| ex.previous())
+        // SAFETY: every frame linked from `EG(current_execute_data)` through
+        // `prev_execute_data` is live, and a user frame's `opline` points into
+        // its opcodes once the frame runs.
+        .map(|ex| unsafe { BacktraceFrame::from_execute_data(ex) })
+        .collect();
+
+    (!frames.is_empty()).then_some(frames)
 }
 
 /// Information about a PHP error passed to observers.
@@ -149,22 +123,7 @@ impl ErrorInfo<'_> {
     /// ```
     #[must_use]
     pub fn backtrace(&self) -> Option<Vec<BacktraceFrame>> {
-        let eg = unsafe { crate::ffi::ext_php_rs_executor_globals().as_ref()? };
-        let mut execute_data = eg.current_execute_data;
-
-        let mut frames = Vec::new();
-        while !execute_data.is_null() {
-            if let Some(frame) = unsafe { BacktraceFrame::from_execute_data(execute_data) } {
-                frames.push(frame);
-            }
-            execute_data = unsafe { (*execute_data).prev_execute_data };
-        }
-
-        if frames.is_empty() {
-            None
-        } else {
-            Some(frames)
-        }
+        current_backtrace()
     }
 }
 
@@ -223,26 +182,6 @@ fn get_error_observer() -> Option<&'static (dyn ErrorObserver + Send + Sync)> {
 
 /// # Safety
 ///
-/// Pointer must be valid and string must be valid UTF-8.
-unsafe fn zend_string_to_str(zs: *mut ffi::zend_string) -> Option<&'static str> {
-    if zs.is_null() {
-        return None;
-    }
-    let len = unsafe { (*zs).len };
-    let ptr = unsafe { (*zs).val.as_ptr() };
-    let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
-    std::str::from_utf8(slice).ok()
-}
-
-/// # Safety
-///
-/// Pointer must be valid and string must be valid UTF-8.
-unsafe fn zend_string_to_string(zs: *mut ffi::zend_string) -> Option<String> {
-    unsafe { zend_string_to_str(zs) }.map(String::from)
-}
-
-/// # Safety
-///
 /// Called from PHP's C code. In ZTS mode, called from the correct thread context.
 unsafe extern "C" fn error_observer_callback(
     error_type: std::ffi::c_int,
@@ -261,8 +200,10 @@ unsafe extern "C" fn error_observer_callback(
             return;
         }
 
-        let filename = unsafe { zend_string_to_str(error_filename) };
-        let message_str = unsafe { zend_string_to_str(message) }.unwrap_or("");
+        // SAFETY: the engine passes null or strings it keeps alive and
+        // unchanged until the observers return.
+        let filename = unsafe { zend_str(error_filename) };
+        let message_str = unsafe { zend_str(message) }.unwrap_or("");
 
         let info = ErrorInfo {
             error_type,
@@ -287,12 +228,15 @@ pub(crate) fn register_error_observer_factory(factory: ErrorObserverFactory) {
 
 /// # Safety
 ///
-/// Must be called during MINIT phase only.
+/// The caller runs in the MINIT of a module that the engine loads at startup
+/// (`MODULE_PERSISTENT`), on the startup thread: request threads read the
+/// error observer list without a lock.
 pub(crate) unsafe fn error_observer_startup() {
     let Some(factory) = ERROR_OBSERVER_FACTORY.get() else {
         return;
     };
     ERROR_OBSERVER_INSTANCE.get_or_init(factory);
+    // SAFETY: by the contract, no request runs yet.
     unsafe { ffi::zend_observer_error_register(Some(error_observer_callback)) };
 }
 

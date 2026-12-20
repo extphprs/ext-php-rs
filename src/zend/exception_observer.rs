@@ -19,11 +19,14 @@
 //! }
 //! ```
 
+use std::ffi::CStr;
+use std::mem::MaybeUninit;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::ffi;
-use crate::zend::catch_out_of_memory;
+use crate::types::Zval;
+use crate::zend::{ClassEntry, catch_out_of_memory};
 
 /// Information about a PHP exception passed to observers.
 #[derive(Debug)]
@@ -43,31 +46,33 @@ pub struct ExceptionInfo {
 impl ExceptionInfo {
     /// # Safety
     ///
-    /// `exception` must be a valid pointer to a `zend_object` representing a Throwable.
+    /// `exception` is null or points to a live `Throwable` object, and
+    /// `EG(exception)` is set so that reading its properties runs no PHP code.
     unsafe fn from_zend_object(exception: *mut ffi::zend_object) -> Option<Self> {
-        if exception.is_null() {
-            return None;
-        }
+        // SAFETY: by the contract, `exception` is null or a live object, whose
+        // class entry outlives this call.
+        let ex = unsafe { exception.as_ref() }?;
+        let class_name = unsafe { ex.ce.as_ref() }
+            .and_then(ClassEntry::name)
+            .unwrap_or("Unknown")
+            .to_string();
 
-        let ex = unsafe { &*exception };
-
-        let class_name = if ex.ce.is_null() {
-            "Unknown".to_string()
-        } else {
-            let ce = unsafe { &*ex.ce };
-            if ce.name.is_null() {
-                "Unknown".to_string()
-            } else {
-                unsafe { zend_string_to_string(ce.name) }.unwrap_or_else(|| "Unknown".to_string())
-            }
+        let string = |zv: &Zval| {
+            zv.zend_str()
+                .and_then(|zs| String::from_utf8(zs.as_bytes().to_vec()).ok())
         };
-
-        let message = unsafe { read_exception_property(exception, "message") };
-        let code = unsafe { read_exception_property_long(exception, "code") };
-        let file = unsafe { read_exception_property(exception, "file") };
-        let line = unsafe { read_exception_property_long(exception, "line") }
-            .try_into()
-            .unwrap_or(0);
+        // SAFETY: the contract of this function is the contract of the reads.
+        let (message, code, file, line) = unsafe {
+            (
+                read_property(exception, c"message", string),
+                read_property(exception, c"code", Zval::long),
+                read_property(exception, c"file", string),
+                read_property(exception, c"line", Zval::long),
+            )
+        };
+        #[allow(clippy::useless_conversion, reason = "ZendLong is i32 on 32-bit PHP")]
+        let code = code.map_or(0, i64::from);
+        let line = line.and_then(|line| line.try_into().ok()).unwrap_or(0);
 
         Some(Self {
             class_name,
@@ -100,114 +105,47 @@ impl ExceptionInfo {
     /// ```
     #[must_use]
     pub fn backtrace(&self) -> Option<Vec<super::BacktraceFrame>> {
-        let eg = unsafe { crate::ffi::ext_php_rs_executor_globals().as_ref()? };
-        let mut execute_data = eg.current_execute_data;
-
-        let mut frames = Vec::new();
-        while !execute_data.is_null() {
-            if let Some(frame) = unsafe { super::BacktraceFrame::from_execute_data(execute_data) } {
-                frames.push(frame);
-            }
-            execute_data = unsafe { (*execute_data).prev_execute_data };
-        }
-
-        if frames.is_empty() {
-            None
-        } else {
-            Some(frames)
-        }
+        super::error_observer::current_backtrace()
     }
 }
 
+/// Reads the property `name` of `exception` and passes it to `read`.
+///
 /// # Safety
 ///
-/// `exception` must be a valid pointer to a `zend_object`.
-unsafe fn read_exception_property(exception: *mut ffi::zend_object, name: &str) -> Option<String> {
+/// Same contract as [`ExceptionInfo::from_zend_object`], with `exception`
+/// non-null.
+unsafe fn read_property<T>(
+    exception: *mut ffi::zend_object,
+    name: &CStr,
+    read: impl FnOnce(&Zval) -> Option<T>,
+) -> Option<T> {
+    // SAFETY: by the contract, `exception` is a live object.
     let ce = unsafe { (*exception).ce };
     if ce.is_null() {
         return None;
     }
+    let mut rv = MaybeUninit::<ffi::zval>::uninit();
 
-    let name_cstr = std::ffi::CString::new(name).ok()?;
-    let mut rv = std::mem::MaybeUninit::<ffi::zval>::uninit();
-
+    // SAFETY: `ce` is the class of the live object `exception`, `name` holds
+    // `name.count_bytes()` bytes, and `rv` is a zval slot the engine may
+    // write. With `EG(exception)` set, `zend_call_function` returns at once,
+    // so no `__get` or property hook runs.
     let prop = unsafe {
         ffi::zend_read_property(
             ce,
             exception,
-            name_cstr.as_ptr(),
-            name.len(),
+            name.as_ptr(),
+            name.count_bytes(),
             true,
             rv.as_mut_ptr(),
         )
     };
 
-    if prop.is_null() {
-        return None;
-    }
-
-    let prop_ref = unsafe { &*prop };
-    let type_info = unsafe { prop_ref.u1.type_info };
-
-    if (type_info & 0xFF) == ffi::IS_STRING {
-        let zs = unsafe { prop_ref.value.str_ };
-        unsafe { zend_string_to_string(zs) }
-    } else {
-        None
-    }
-}
-
-/// # Safety
-///
-/// `exception` must be a valid pointer to a `zend_object`.
-#[allow(clippy::useless_conversion, reason = "ZendLong is i32 on 32-bit PHP")]
-unsafe fn read_exception_property_long(exception: *mut ffi::zend_object, name: &str) -> i64 {
-    let ce = unsafe { (*exception).ce };
-    if ce.is_null() {
-        return 0;
-    }
-
-    let Ok(name_cstr) = std::ffi::CString::new(name) else {
-        return 0;
-    };
-    let mut rv = std::mem::MaybeUninit::<ffi::zval>::uninit();
-
-    let prop = unsafe {
-        ffi::zend_read_property(
-            ce,
-            exception,
-            name_cstr.as_ptr(),
-            name.len(),
-            true,
-            rv.as_mut_ptr(),
-        )
-    };
-
-    if prop.is_null() {
-        return 0;
-    }
-
-    let prop_ref = unsafe { &*prop };
-    let type_info = unsafe { prop_ref.u1.type_info };
-
-    if (type_info & 0xFF) == ffi::IS_LONG {
-        i64::from(unsafe { prop_ref.value.lval })
-    } else {
-        0
-    }
-}
-
-/// # Safety
-///
-/// Pointer must be valid and string must be valid UTF-8.
-unsafe fn zend_string_to_string(zs: *mut ffi::zend_string) -> Option<String> {
-    if zs.is_null() {
-        return None;
-    }
-    let len = unsafe { (*zs).len };
-    let ptr = unsafe { (*zs).val.as_ptr() };
-    let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), len) };
-    std::str::from_utf8(slice).ok().map(String::from)
+    // SAFETY: `zend_read_property` returns null or an initialized zval,
+    // either the property slot or `rv`, that lives until the object changes
+    // or `rv` goes out of scope after `read`.
+    unsafe { prop.cast_const().as_ref() }.and_then(read)
 }
 
 /// Trait for observing PHP exceptions.
@@ -270,6 +208,8 @@ fn get_exception_observer() -> Option<&'static (dyn ExceptionObserver + Send + S
 ///
 /// Called from PHP's C code when an exception is thrown.
 unsafe extern "C" fn exception_observer_callback(exception: *mut ffi::zend_object) {
+    // SAFETY: the engine calls the hook with null or the thrown object,
+    // after it sets `EG(exception)`.
     if let Some(observer) = get_exception_observer()
         && let Some(info) = (unsafe { ExceptionInfo::from_zend_object(exception) })
     {
@@ -278,9 +218,13 @@ unsafe extern "C" fn exception_observer_callback(exception: *mut ffi::zend_objec
 
     let prev = PREVIOUS_HOOK.load(Ordering::Acquire);
     if !prev.is_null() {
-        // SAFETY: `PREVIOUS_HOOK` only ever holds null or a `ThrowHook` stored by
-        // `exception_observer_startup`, and function pointers are pointer-sized.
+        // SAFETY: `PREVIOUS_HOOK` only holds null or a `ThrowHook` stored by
+        // `exception_observer_startup`. `zend_startup` resets the hook before
+        // the MINITs (php-src Zend/zend.c, `zend_throw_exception_hook = NULL`),
+        // so it belongs to a module loaded before ours, which PHP unloads
+        // after ours.
         let prev = unsafe { std::mem::transmute::<*mut (), ThrowHook>(prev) };
+        // SAFETY: the engine's own argument, passed on unchanged.
         unsafe { prev(exception) };
     }
 }
@@ -297,7 +241,9 @@ pub(crate) fn register_exception_observer_factory(factory: ExceptionObserverFact
 
 /// # Safety
 ///
-/// Must be called during MINIT phase only.
+/// The caller runs in the MINIT of a module that the engine loads at startup
+/// (`MODULE_PERSISTENT`), on the startup thread: request threads read
+/// `zend_throw_exception_hook` without a lock.
 pub(crate) unsafe fn exception_observer_startup() {
     let Some(factory) = EXCEPTION_OBSERVER_FACTORY.get() else {
         return;
@@ -305,11 +251,13 @@ pub(crate) unsafe fn exception_observer_startup() {
     EXCEPTION_OBSERVER_INSTANCE.get_or_init(factory);
 
     let ours: ThrowHook = exception_observer_callback;
+    // SAFETY: by the contract, no other thread reads or writes the hook yet.
     let prev = unsafe { ffi::zend_throw_exception_hook }
         .filter(|&prev| !std::ptr::fn_addr_eq(prev, ours))
         .map_or(std::ptr::null_mut(), |prev| prev as *mut ());
     PREVIOUS_HOOK.store(prev, Ordering::Release);
 
+    // SAFETY: as above.
     unsafe {
         ffi::zend_throw_exception_hook = Some(ours);
     }

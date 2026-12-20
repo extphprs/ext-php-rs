@@ -196,8 +196,11 @@ impl<'a> ZendExtensionBuilder<'a> {
             hook_statements: self.hook_statements,
             hook_fcalls: self.hook_fcalls,
         });
-        self.module
-            .expect("ZendExtensionBuilder::finish called on test instance")
+        let mut module = self
+            .module
+            .expect("ZendExtensionBuilder::finish called on test instance");
+        module.observers = true;
+        module
     }
 
     #[cfg(test)]

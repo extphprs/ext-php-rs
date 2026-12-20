@@ -5,7 +5,7 @@ use std::{
     ffi::c_int,
     fmt, mem,
     panic::AssertUnwindSafe,
-    ptr,
+    ptr::{self, NonNull},
     sync::{
         OnceLock,
         atomic::{AtomicPtr, Ordering},
@@ -16,9 +16,9 @@ use parking_lot::Mutex;
 
 use crate::{
     error::{Error, Result},
-    ffi::{MODULE_TEMPORARY, ZEND_RESULT_CODE_SUCCESS, ext_php_rs_sapi_globals},
+    ffi::{ZEND_RESULT_CODE_SUCCESS, ext_php_rs_sapi_globals},
     zend::{
-        CatchError, ExecutorGlobals, SapiModule, SapiRequestInfo, bailout, globals::lock, try_catch,
+        CatchError, ModuleEntry, SapiModule, SapiRequestInfo, bailout, globals::lock, try_catch,
     },
 };
 
@@ -64,27 +64,20 @@ pub(crate) fn set_callback(callback: Option<ActivateCallback>) {
 /// # Safety
 ///
 /// Call it only from MINIT, before any request runs on another thread.
-///
-/// # Panics
-///
-/// If `EG(current_module)` is null, that is when the caller is not the MINIT
-/// that `zend_startup_module_ex` runs.
-pub(crate) unsafe fn install(ty: c_int) -> Result<()> {
+/// `entry` is the live entry of the module that runs this MINIT, and
+/// `temporary` says whether `dl()` loaded it.
+pub(crate) unsafe fn install(entry: NonNull<ModuleEntry>, temporary: bool) -> Result<()> {
     if CALLBACK.load(Ordering::Acquire).is_null() {
         return Ok(());
     }
-    if ty == MODULE_TEMPORARY.cast_signed() {
+    if temporary {
         return Err(Error::SapiActivateUnderDl);
     }
 
-    let entry = ExecutorGlobals::get().current_module;
-    assert!(
-        !entry.is_null(),
-        "sapi_activate_function needs EG(current_module): start the module with zend_startup_module_ex"
-    );
+    let entry = entry.as_ptr();
     let ours_shutdown: Shutdown = module_shutdown;
-    // SAFETY: during MINIT, `EG(current_module)` is the entry that the engine
-    // calls at MSHUTDOWN, and only this thread uses it.
+    // SAFETY: by the contract, `entry` is the entry that the engine calls at
+    // MSHUTDOWN, and only this thread uses it during MINIT.
     unsafe {
         if let Some(user) = (*entry)
             .module_shutdown_func
@@ -209,11 +202,7 @@ unsafe extern "C" fn module_shutdown(ty: c_int, module_number: c_int) -> c_int {
 #[cfg(all(test, feature = "embed"))]
 mod tests {
     use super::*;
-    use crate::{
-        embed::Embed,
-        ffi::MODULE_PERSISTENT,
-        zend::{ExecutorGlobals, ModuleEntry},
-    };
+    use crate::{embed::Embed, zend::ModuleEntry};
 
     #[test]
     fn second_install_does_not_chain_to_itself() {
@@ -221,17 +210,12 @@ mod tests {
             set_callback(Some(ActivateCallback::new(|_| {})));
             // SAFETY: all-zero is an entry without functions.
             let mut entry: ModuleEntry = unsafe { mem::zeroed() };
-            let current = mem::replace(
-                &mut ExecutorGlobals::get_mut().current_module,
-                &raw mut entry,
-            );
             // SAFETY: `Embed::run` holds the lock that every embed test takes,
             // so no other request starts until `uninstall`.
             unsafe {
-                install(MODULE_PERSISTENT.cast_signed()).expect("first install failed");
-                install(MODULE_PERSISTENT.cast_signed()).expect("second install failed");
+                install(NonNull::from(&mut entry), false).expect("first install failed");
+                install(NonNull::from(&mut entry), false).expect("second install failed");
             }
-            ExecutorGlobals::get_mut().current_module = current;
             let ours: Activate = activate;
             let chained = previous().is_some_and(|previous| ptr::fn_addr_eq(previous, ours));
             // SAFETY: see above.
@@ -256,16 +240,11 @@ mod tests {
             let saved = unsafe { SapiModule::get_mut() }.activate.replace(own);
             // SAFETY: all-zero is an entry without functions.
             let mut entry: ModuleEntry = unsafe { mem::zeroed() };
-            let current = mem::replace(
-                &mut ExecutorGlobals::get_mut().current_module,
-                &raw mut entry,
-            );
             // SAFETY: see above.
             unsafe {
-                install(MODULE_PERSISTENT.cast_signed()).expect("first install failed");
-                install(MODULE_PERSISTENT.cast_signed()).expect("second install failed");
+                install(NonNull::from(&mut entry), false).expect("first install failed");
+                install(NonNull::from(&mut entry), false).expect("second install failed");
             }
-            ExecutorGlobals::get_mut().current_module = current;
             let kept = previous().is_some_and(|previous| ptr::fn_addr_eq(previous, own));
             // SAFETY: see above.
             unsafe { uninstall() };
@@ -302,8 +281,11 @@ mod tests {
     fn install_refuses_dl_module() {
         let refused = Embed::run(|| {
             set_callback(Some(ActivateCallback::new(|_| {})));
-            // SAFETY: the refusal returns before it writes the SAPI module.
-            let result = unsafe { install(MODULE_TEMPORARY.cast_signed()) };
+            // SAFETY: all-zero is an entry without functions.
+            let mut entry: ModuleEntry = unsafe { mem::zeroed() };
+            // SAFETY: the refusal returns before it writes the entry or the
+            // SAPI module.
+            let result = unsafe { install(NonNull::from(&mut entry), true) };
             matches!(result, Err(Error::SapiActivateUnderDl))
         });
 
