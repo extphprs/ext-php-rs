@@ -10,8 +10,8 @@ description: Use when changing or reviewing the ext-php-rs procedural macros (cr
 - `crates/macros/src/lib.rs`: the entry points, and the macro docs (a copy of
   `guide/src/macros/*.md` between `// BEGIN DOCS FROM <file>.md` / `// END DOCS FROM
   <file>.md`). Its `#[cfg(test)] mod tests` runs every macro over
-  `tests/expand/*.rs` through `runtime-macros`, for coverage: a new macro must be added
-  to the lists there.
+  `tests/expand/*.rs` through a `syn::visit` walker, for coverage: a new macro must be
+  added to the lists there.
 - One file per macro: `class.rs`, `impl_.rs`, `function.rs` (argument parsing and the
   generated handler, shared by functions, methods and constructors), `module.rs`,
   `enum_.rs`, `interface.rs`, `impl_interface.rs`, `constant.rs`, `extern_.rs`,
@@ -101,7 +101,4 @@ description: Use when changing or reviewing the ext-php-rs procedural macros (cr
 - A new `#[php(...)]` option is documented on the macro's guide page, with a Rust
   example and the PHP that shows its effect.
 - The copy turns `rust,no_run` into `rust,no_run,ignore`, so guide examples are only
-  compiled by skeptic (`guide_tests`), not as rustdoc tests of the macros crate.
-  skeptic links what it finds in `target/`: E0464 after builds with other feature sets
-  needs `cargo clean -p ext-php-rs`, E0514 after a toolchain bump needs a full
-  `cargo clean`.
+  compiled as doctests of the root crate, not as rustdoc tests of the macros crate.

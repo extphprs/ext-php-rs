@@ -3068,63 +3068,95 @@ pub(crate) mod prelude {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use quote::ToTokens;
+    use syn::visit::Visit;
 
-    type AttributeFn =
-        fn(proc_macro2::TokenStream, proc_macro2::TokenStream) -> proc_macro2::TokenStream;
-    type FunctionLikeFn = fn(proc_macro2::TokenStream) -> proc_macro2::TokenStream;
+    type AttributeFn = fn(TokenStream2, TokenStream2) -> TokenStream2;
+    type FunctionLikeFn = fn(TokenStream2) -> TokenStream2;
+
+    const ATTRIBUTES: &[(&str, AttributeFn)] = &[
+        ("php_class", php_class_internal),
+        ("php_const", php_const_internal),
+        ("php_enum", php_enum_internal),
+        ("php_interface", php_interface_internal),
+        ("php_extern", php_extern_internal),
+        ("php_function", php_function_internal),
+        ("php_impl", php_impl_internal),
+        ("php_impl_interface", php_impl_interface_internal),
+        ("php_module", php_module_internal),
+    ];
+
+    const FUNCTION_LIKE: &[(&str, FunctionLikeFn)] = &[
+        ("zend_fastcall", zend_fastcall_internal),
+        ("wrap_function", wrap_function_internal),
+        ("wrap_constant", wrap_constant_internal),
+    ];
+
+    fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+        match item {
+            syn::Item::Const(i) => &i.attrs,
+            syn::Item::Enum(i) => &i.attrs,
+            syn::Item::ExternCrate(i) => &i.attrs,
+            syn::Item::Fn(i) => &i.attrs,
+            syn::Item::ForeignMod(i) => &i.attrs,
+            syn::Item::Impl(i) => &i.attrs,
+            syn::Item::Macro(i) => &i.attrs,
+            syn::Item::Mod(i) => &i.attrs,
+            syn::Item::Static(i) => &i.attrs,
+            syn::Item::Struct(i) => &i.attrs,
+            syn::Item::Trait(i) => &i.attrs,
+            syn::Item::TraitAlias(i) => &i.attrs,
+            syn::Item::Type(i) => &i.attrs,
+            syn::Item::Union(i) => &i.attrs,
+            syn::Item::Use(i) => &i.attrs,
+            _ => &[],
+        }
+    }
+
+    struct Expander;
+
+    impl<'ast> Visit<'ast> for Expander {
+        fn visit_item(&mut self, item: &'ast syn::Item) {
+            for attr in item_attrs(item) {
+                let path = attr.path();
+                let args = attr
+                    .meta
+                    .require_list()
+                    .map_or_default(|list| list.tokens.clone());
+                if path.is_ident("derive") {
+                    attr.parse_nested_meta(|meta| {
+                        if meta.path.is_ident("ZvalConvert") {
+                            zval_convert_derive_internal(item.to_token_stream());
+                        }
+                        Ok(())
+                    })
+                    .expect("Failed to parse derive list");
+                }
+                for (name, expand) in ATTRIBUTES {
+                    if path.is_ident(name) {
+                        expand(args.clone(), item.to_token_stream());
+                    }
+                }
+            }
+            syn::visit::visit_item(self, item);
+        }
+
+        fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+            for (name, expand) in FUNCTION_LIKE {
+                if mac.path.is_ident(name) {
+                    expand(mac.tokens.clone());
+                }
+            }
+        }
+    }
 
     #[test]
     pub fn test_expand() {
         for entry in glob::glob("tests/expand/*.rs").expect("Failed to read expand tests glob") {
-            let entry = entry.expect("Failed to read expand test file");
-            runtime_expand_attr(&entry);
-            runtime_expand_func(&entry);
-            runtime_expand_derive(&entry);
+            let path = entry.expect("Failed to read expand test file");
+            let source = std::fs::read_to_string(&path).expect("Failed to read expand test file");
+            let file = syn::parse_file(&source).expect("Failed to parse expand test file");
+            Expander.visit_file(&file);
         }
-    }
-
-    fn runtime_expand_attr(path: &PathBuf) {
-        let file = std::fs::File::open(path).expect("Failed to open expand test file");
-        runtime_macros::emulate_attributelike_macro_expansion(
-            file,
-            &[
-                ("php_class", php_class_internal as AttributeFn),
-                ("php_const", php_const_internal as AttributeFn),
-                ("php_enum", php_enum_internal as AttributeFn),
-                ("php_interface", php_interface_internal as AttributeFn),
-                ("php_extern", php_extern_internal as AttributeFn),
-                ("php_function", php_function_internal as AttributeFn),
-                ("php_impl", php_impl_internal as AttributeFn),
-                (
-                    "php_impl_interface",
-                    php_impl_interface_internal as AttributeFn,
-                ),
-                ("php_module", php_module_internal as AttributeFn),
-            ],
-        )
-        .expect("Failed to expand attribute macros in test file");
-    }
-
-    fn runtime_expand_func(path: &PathBuf) {
-        let file = std::fs::File::open(path).expect("Failed to open expand test file");
-        runtime_macros::emulate_functionlike_macro_expansion(
-            file,
-            &[
-                ("zend_fastcall", zend_fastcall_internal as FunctionLikeFn),
-                ("wrap_function", wrap_function_internal as FunctionLikeFn),
-                ("wrap_constant", wrap_constant_internal as FunctionLikeFn),
-            ],
-        )
-        .expect("Failed to expand function-like macros in test file");
-    }
-
-    fn runtime_expand_derive(path: &PathBuf) {
-        let file = std::fs::File::open(path).expect("Failed to open expand test file");
-        runtime_macros::emulate_derive_macro_expansion(
-            file,
-            &[("ZvalConvert", zval_convert_derive_internal)],
-        )
-        .expect("Failed to expand derive macros in test file");
     }
 }

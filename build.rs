@@ -10,7 +10,7 @@ use std::{
     env,
     fs::File,
     io::{BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -259,7 +259,7 @@ fn check_php_version(api_version: u32) -> Result<()> {
 
 fn main() -> Result<()> {
     let out_dir = env::var_os("OUT_DIR").context("Failed to get OUT_DIR")?;
-    let out_path = PathBuf::from(out_dir).join("bindings.rs");
+    let out_path = PathBuf::from(&out_dir).join("bindings.rs");
     let manifest: PathBuf = std::env::var("CARGO_MANIFEST_DIR").unwrap().into();
     for path in [
         manifest.join("src").join("wrapper.h"),
@@ -341,15 +341,51 @@ fn main() -> Result<()> {
     }
     provider.print_extra_link_args()?;
 
-    // Generate guide tests
-    let test_md = skeptic::markdown_files_of_directory("guide");
-    #[cfg(not(feature = "closure"))]
-    let test_md: Vec<_> = test_md
-        .into_iter()
-        .filter(|p| p.file_stem() != Some(std::ffi::OsStr::new("closure")))
-        .collect();
-    skeptic::generate_doc_tests(&test_md);
+    generate_guide_doctests(&manifest, Path::new(&out_dir))?;
 
+    Ok(())
+}
+
+fn generate_guide_doctests(manifest: &Path, out_dir: &Path) -> Result<()> {
+    use std::fmt::Write as _;
+
+    if !cfg!(all(
+        feature = "embed",
+        feature = "closure",
+        feature = "anyhow"
+    )) {
+        return Ok(());
+    }
+    let guide = manifest.join("guide").join("src");
+    emit_rerun_if_changed([&guide]);
+    let mut pages = Vec::new();
+    collect_markdown(&guide, &mut pages)?;
+    pages.sort();
+
+    let mut out = String::new();
+    for page in pages {
+        let name = page
+            .strip_prefix(&guide)?
+            .with_extension("")
+            .to_string_lossy()
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        let path = page.to_string_lossy();
+        writeln!(out, "#[doc = include_str!({path:?})]\npub mod {name} {{}}")?;
+    }
+    std::fs::write(out_dir.join("guide_doctests.rs"), out).context("Failed to write guide doctests")
+}
+
+fn collect_markdown(dir: &Path, pages: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in
+        std::fs::read_dir(dir).with_context(|| format!("Failed to read {}", dir.display()))?
+    {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_markdown(&path, pages)?;
+        } else if path.extension().is_some_and(|e| e == "md") {
+            pages.push(path);
+        }
+    }
     Ok(())
 }
 

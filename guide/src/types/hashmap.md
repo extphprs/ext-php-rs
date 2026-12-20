@@ -16,13 +16,14 @@ Converting from a `HashMap` to a zval is valid when the key implements
 
 <div class="warning">
 
-    When using `HashMap` the order of the elements is not preserved.
+When using `HashMap` the order of the elements is not preserved.
 
-    HashMaps are unordered collections, so the order of elements may not be the same
-    when converting from PHP to Rust and back.
+HashMaps are unordered collections, so the order of elements may not be the same
+when converting from PHP to Rust and back.
 
-    If you need to preserve the order of elements, consider using `IndexMap` (requires
-    the `indexmap` feature) or `Vec<(K, V)>`.
+If you need to preserve the order of elements, consider using `IndexMap` (requires
+the `indexmap` feature) or `Vec<(K, V)>`.
+
 </div>
 
 ## Rust example
