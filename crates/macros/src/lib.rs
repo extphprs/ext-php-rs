@@ -3092,8 +3092,6 @@ mod tests {
         ("wrap_constant", wrap_constant_internal),
     ];
 
-    const DERIVES: &[(&str, FunctionLikeFn)] = &[("ZvalConvert", zval_convert_derive_internal)];
-
     fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
         match item {
             syn::Item::Const(i) => &i.attrs,
@@ -3120,17 +3118,15 @@ mod tests {
     impl<'ast> Visit<'ast> for Expander {
         fn visit_item(&mut self, item: &'ast syn::Item) {
             for attr in item_attrs(item) {
-                let (path, args) = match &attr.meta {
-                    syn::Meta::Path(path) => (path, TokenStream2::new()),
-                    syn::Meta::List(list) => (&list.path, list.tokens.clone()),
-                    syn::Meta::NameValue(_) => continue,
-                };
+                let path = attr.path();
+                let args = attr
+                    .meta
+                    .require_list()
+                    .map_or_default(|list| list.tokens.clone());
                 if path.is_ident("derive") {
                     attr.parse_nested_meta(|meta| {
-                        for (name, expand) in DERIVES {
-                            if meta.path.is_ident(name) {
-                                expand(item.to_token_stream());
-                            }
+                        if meta.path.is_ident("ZvalConvert") {
+                            zval_convert_derive_internal(item.to_token_stream());
                         }
                         Ok(())
                     })

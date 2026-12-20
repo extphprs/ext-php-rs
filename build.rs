@@ -349,21 +349,26 @@ fn main() -> Result<()> {
 fn generate_guide_doctests(manifest: &Path, out_dir: &Path) -> Result<()> {
     use std::fmt::Write as _;
 
+    if !cfg!(all(
+        feature = "embed",
+        feature = "closure",
+        feature = "anyhow"
+    )) {
+        return Ok(());
+    }
     let guide = manifest.join("guide").join("src");
-    println!("cargo:rerun-if-changed={}", guide.display());
+    emit_rerun_if_changed([&guide]);
     let mut pages = Vec::new();
     collect_markdown(&guide, &mut pages)?;
     pages.sort();
 
     let mut out = String::new();
     for page in pages {
-        let name: String = page
+        let name = page
             .strip_prefix(&guide)?
             .with_extension("")
             .to_string_lossy()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
+            .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
         let path = page.to_string_lossy();
         writeln!(out, "#[doc = include_str!({path:?})]\npub mod {name} {{}}")?;
     }
