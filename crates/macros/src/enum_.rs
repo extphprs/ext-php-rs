@@ -1,10 +1,9 @@
-use std::convert::TryFrom;
+use std::{collections::HashSet, convert::TryFrom};
 
 use darling::{
     FromAttributes,
     util::{Flag, SpannedValue},
 };
-use itertools::Itertools;
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{Fields, Ident, ItemEnum, Lit};
@@ -54,6 +53,7 @@ pub fn parser(mut input: ItemEnum) -> Result<TokenStream> {
     let docs = get_docs(&php_attr.attrs)?;
     let mut cases = vec![];
     let mut case_names = NameSet::case_sensitive();
+    let mut discriminants = HashSet::new();
     let mut discriminant_type = DiscriminantType::None;
 
     for variant in &mut input.variants {
@@ -102,6 +102,11 @@ pub fn parser(mut input: ItemEnum) -> Result<TokenStream> {
         if case_names.insert(&case_name).is_err() {
             bail!(variant.ident => "Enum case `{case_name}` is already declared. Rename one of them with `#[php(name = \"...\")]`.");
         }
+        if let Some(d) = &discriminant
+            && !discriminants.insert(d.clone())
+        {
+            bail!(variant => "Enum cases must have unique discriminants; `{}` repeats an earlier value.", variant.ident);
+        }
 
         cases.push(EnumCase {
             ident: variant.ident.clone(),
@@ -109,14 +114,6 @@ pub fn parser(mut input: ItemEnum) -> Result<TokenStream> {
             discriminant,
             docs,
         });
-
-        if !cases
-            .iter()
-            .filter_map(|case| case.discriminant.as_ref())
-            .all_unique()
-        {
-            bail!(variant => "Enum cases must have unique discriminants; `{}` repeats an earlier value.", variant.ident);
-        }
     }
 
     let enum_props = Enum::new(&input.ident, &php_attr, docs, cases, discriminant_type)?;
@@ -404,5 +401,41 @@ impl ToTokens for EnumCase {
                 docs: &[#(#docs,)*],
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_error(item: ItemEnum) -> Option<String> {
+        parser(item).err().map(|e| e.to_string())
+    }
+
+    #[test]
+    fn repeated_discriminant_names_the_later_case() {
+        let error = |case: &str| {
+            Some(format!(
+                "Enum cases must have unique discriminants; `{case}` repeats an earlier value."
+            ))
+        };
+        assert_eq!(
+            parse_error(syn::parse_quote! {
+                enum E { #[php(value = 1)] A, #[php(value = 2)] B, #[php(value = 1)] C }
+            }),
+            error("C")
+        );
+        assert_eq!(
+            parse_error(syn::parse_quote! {
+                enum E { #[php(value = "a")] A, #[php(value = "b")] B, #[php(value = "a")] C }
+            }),
+            error("C")
+        );
+        assert_eq!(
+            parse_error(syn::parse_quote! {
+                enum E { #[php(value = "a")] A, #[php(value = "A")] B }
+            }),
+            None
+        );
     }
 }
