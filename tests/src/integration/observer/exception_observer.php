@@ -111,3 +111,21 @@ assert(
     str_contains($backtrace_functions, 'outerCall'),
     "Expected 'outerCall' in backtrace, got: " . $backtrace_functions
 );
+
+function backtraceWarm(): int
+{
+    return 1;
+}
+
+function backtraceInternal(): void
+{
+    backtraceWarm();
+    try {
+        str_repeat('x', -1);
+    } catch (ValueError) {
+    }
+}
+
+backtraceInternal();
+$frames = exception_observer_test_get_backtrace_frames();
+assert($frames[0] === 'str_repeat:0', 'Expected str_repeat:0 on top, got: ' . implode(',', $frames));

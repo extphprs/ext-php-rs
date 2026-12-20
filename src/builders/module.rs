@@ -1,4 +1,4 @@
-use std::{convert::TryFrom, ffi::CString, mem, ptr};
+use std::{convert::TryFrom, ffi::CString, mem, ptr, ptr::NonNull};
 
 use super::{ClassBuilder, FunctionBuilder, class::first_duplicate};
 use crate::{
@@ -7,12 +7,12 @@ use crate::{
     constant::IntoConst,
     describe::DocComments,
     error::Result,
-    ffi::{ZEND_MODULE_API_NO, ext_php_rs_php_build_id},
+    ffi::{MODULE_TEMPORARY, ZEND_MODULE_API_NO, ext_php_rs_php_build_id},
     flags::ClassFlags,
     zend::function::{SensitiveParameters, mark_sensitive},
     zend::{
-        FunctionEntry, ModuleAllocations, ModuleEntry, ModuleGlobal, ModuleGlobals,
-        SapiRequestInfo,
+        ExecutorGlobals, FunctionEntry, ModuleAllocations, ModuleEntry, ModuleGlobal,
+        ModuleGlobals, SapiRequestInfo,
         sapi_activate::{self, ActivateCallback},
     },
 };
@@ -66,6 +66,8 @@ pub struct ModuleBuilder<'a> {
     request_shutdown_func: Option<StartupShutdownFunc>,
     post_deactivate_func: Option<unsafe extern "C" fn() -> i32>,
     sapi_activate: Option<ActivateCallback>,
+    #[cfg(feature = "observer")]
+    pub(crate) observers: bool,
     info_func: Option<InfoFunc>,
     globals_size: usize,
     #[cfg(php_zts)]
@@ -93,6 +95,8 @@ impl Default for ModuleBuilder<'_> {
             request_shutdown_func: None,
             post_deactivate_func: None,
             sapi_activate: None,
+            #[cfg(feature = "observer")]
+            observers: false,
             info_func: None,
             globals_size: 0,
             #[cfg(php_zts)]
@@ -327,7 +331,7 @@ impl ModuleBuilder<'_> {
     ///
     /// Panics if called more than once on the same module.
     #[cfg(feature = "observer")]
-    pub fn fcall_observer<F, O>(self, factory: F) -> Self
+    pub fn fcall_observer<F, O>(mut self, factory: F) -> Self
     where
         F: Fn() -> O + Send + Sync + 'static,
         O: crate::zend::FcallObserver + Send + Sync,
@@ -336,6 +340,7 @@ impl ModuleBuilder<'_> {
             dyn Fn() -> Box<dyn crate::zend::FcallObserver + Send + Sync> + Send + Sync,
         > = Box::new(move || Box::new(factory()));
         crate::zend::observer::register_fcall_observer_factory(boxed_factory);
+        self.observers = true;
         self
     }
 
@@ -382,7 +387,7 @@ impl ModuleBuilder<'_> {
     ///
     /// Panics if called more than once on the same module.
     #[cfg(feature = "observer")]
-    pub fn error_observer<F, O>(self, factory: F) -> Self
+    pub fn error_observer<F, O>(mut self, factory: F) -> Self
     where
         F: Fn() -> O + Send + Sync + 'static,
         O: crate::zend::ErrorObserver + Send + Sync,
@@ -391,6 +396,7 @@ impl ModuleBuilder<'_> {
             dyn Fn() -> Box<dyn crate::zend::ErrorObserver + Send + Sync> + Send + Sync,
         > = Box::new(move || Box::new(factory()));
         crate::zend::error_observer::register_error_observer_factory(boxed_factory);
+        self.observers = true;
         self
     }
 
@@ -437,7 +443,7 @@ impl ModuleBuilder<'_> {
     ///
     /// Panics if called more than once on the same module.
     #[cfg(feature = "observer")]
-    pub fn exception_observer<F, O>(self, factory: F) -> Self
+    pub fn exception_observer<F, O>(mut self, factory: F) -> Self
     where
         F: Fn() -> O + Send + Sync + 'static,
         O: crate::zend::ExceptionObserver + Send + Sync,
@@ -446,6 +452,7 @@ impl ModuleBuilder<'_> {
             dyn Fn() -> Box<dyn crate::zend::ExceptionObserver + Send + Sync> + Send + Sync,
         > = Box::new(move || Box::new(factory()));
         crate::zend::exception_observer::register_exception_observer_factory(boxed_factory);
+        self.observers = true;
         self
     }
 
@@ -679,6 +686,8 @@ pub struct ModuleStartup {
     name: String,
     #[cfg(feature = "observer")]
     version: String,
+    #[cfg(feature = "observer")]
+    observers: bool,
     constants: Vec<(String, Box<dyn IntoConst + Send>)>,
     classes: Vec<fn() -> ClassBuilder>,
     interfaces: Vec<fn() -> ClassBuilder>,
@@ -700,7 +709,18 @@ impl ModuleStartup {
     /// * Returns an error if a constant, interface, class or enum could not be
     ///   registered. The generated MINIT then returns `FAILURE` and PHP refuses
     ///   to start the module.
-    pub fn startup(&self, ty: i32, mod_num: i32) -> Result<()> {
+    pub fn startup(&self, _ty: i32, mod_num: i32) -> Result<()> {
+        let module = minit_module(mod_num)?;
+        // SAFETY: `minit_module` returns the live entry of the running MINIT.
+        let temporary = u32::from(unsafe { module.as_ref() }.type_) == MODULE_TEMPORARY;
+
+        // The engine sizes the observer slots after the MINIT of the modules
+        // loaded at startup, and unloads a `dl()` module at request end.
+        #[cfg(feature = "observer")]
+        if temporary && self.observers {
+            return Err(crate::error::Error::ObserverUnderDl);
+        }
+
         for (name, val) in &self.constants {
             val.register_constant(name, mod_num)?;
         }
@@ -732,7 +752,20 @@ impl ModuleStartup {
 
         // SAFETY: this runs in MINIT, and the hook goes in last so that no
         // failed step leaves it installed.
-        unsafe { sapi_activate::install(ty) }
+        unsafe { sapi_activate::install(module, temporary) }
+    }
+}
+
+/// Returns `EG(current_module)` while the MINIT of module `mod_num` runs.
+fn minit_module(mod_num: i32) -> Result<NonNull<ModuleEntry>> {
+    let module = NonNull::new(ExecutorGlobals::get().current_module)
+        .ok_or(crate::error::Error::StartupOutsideMinit)?;
+    // SAFETY: the engine sets `EG(current_module)` only while it starts a
+    // module, to that module's live entry, and clears it after its MINIT.
+    if unsafe { module.as_ref() }.module_number == mod_num {
+        Ok(module)
+    } else {
+        Err(crate::error::Error::StartupOutsideMinit)
     }
 }
 
@@ -793,6 +826,8 @@ impl TryFrom<ModuleBuilder<'_>> for (ModuleEntry, ModuleStartup, ModuleAllocatio
             name: ext_name,
             #[cfg(feature = "observer")]
             version: ext_version,
+            #[cfg(feature = "observer")]
+            observers: builder.observers,
             constants: builder
                 .constants
                 .into_iter()

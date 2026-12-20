@@ -190,6 +190,16 @@ pub enum Error {
     /// such a module at the end of the request, while the SAPI keeps the hook.
     #[error("a module loaded with dl() cannot have a sapi_activate_function")]
     SapiActivateUnderDl,
+    /// [`ModuleStartup::startup`](crate::builders::ModuleStartup::startup)
+    /// was called outside the MINIT of its own module.
+    #[error("ModuleStartup::startup must run in the MINIT of its module")]
+    StartupOutsideMinit,
+    /// A module loaded with `dl()` registers an observer or a zend extension.
+    /// Its MINIT runs after the engine has sized the observer slots, and PHP
+    /// unloads the module at the end of the request while the engine keeps
+    /// the hooks.
+    #[error("a module loaded with dl() cannot register observers or a zend extension")]
+    ObserverUnderDl,
     /// Failed to make an object lazy (PHP 8.4+)
     #[error("failed to make the object lazy")]
     LazyObjectFailed,

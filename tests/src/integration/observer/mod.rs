@@ -1,10 +1,11 @@
 //! Integration tests for the Observer API (fcall, error, exception observers,
 //! and `zend_extension` handler).
 
+use ext_php_rs::builders::ModuleStartup;
 use ext_php_rs::ffi;
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
-use ext_php_rs::zend::ExecuteData;
+use ext_php_rs::zend::{BacktraceFrame, ExecuteData, ModuleAllocations, ModuleEntry};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Sizes of the PHP string that each observer builds on its next call, for
@@ -262,8 +263,7 @@ pub struct TestExceptionObserver {
     last_file: std::sync::RwLock<String>,
     last_line: AtomicU64,
     last_code: std::sync::atomic::AtomicI64,
-    last_backtrace_depth: AtomicU64,
-    last_backtrace_functions: std::sync::RwLock<Vec<String>>,
+    last_backtrace: std::sync::RwLock<Vec<BacktraceFrame>>,
 }
 
 impl TestExceptionObserver {
@@ -275,8 +275,7 @@ impl TestExceptionObserver {
             last_file: std::sync::RwLock::new(String::new()),
             last_line: AtomicU64::new(0),
             last_code: std::sync::atomic::AtomicI64::new(0),
-            last_backtrace_depth: AtomicU64::new(0),
-            last_backtrace_functions: std::sync::RwLock::new(Vec::new()),
+            last_backtrace: std::sync::RwLock::new(Vec::new()),
         }
     }
 
@@ -304,12 +303,8 @@ impl TestExceptionObserver {
         self.last_code.load(Ordering::Relaxed)
     }
 
-    fn get_last_backtrace_depth(&self) -> u64 {
-        self.last_backtrace_depth.load(Ordering::Relaxed)
-    }
-
-    fn get_last_backtrace_functions(&self) -> Vec<String> {
-        self.last_backtrace_functions.read().unwrap().clone()
+    fn get_last_backtrace(&self) -> std::sync::RwLockReadGuard<'_, Vec<BacktraceFrame>> {
+        self.last_backtrace.read().unwrap()
     }
 
     fn reset(&self) {
@@ -319,8 +314,7 @@ impl TestExceptionObserver {
         *self.last_file.write().unwrap() = String::new();
         self.last_line.store(0, Ordering::Relaxed);
         self.last_code.store(0, Ordering::Relaxed);
-        self.last_backtrace_depth.store(0, Ordering::Relaxed);
-        self.last_backtrace_functions.write().unwrap().clear();
+        self.last_backtrace.write().unwrap().clear();
     }
 }
 
@@ -338,18 +332,7 @@ impl ExceptionObserver for TestExceptionObserver {
             .store(u64::from(exception.line), Ordering::Relaxed);
         self.last_code.store(exception.code, Ordering::Relaxed);
 
-        if let Some(backtrace) = exception.backtrace() {
-            self.last_backtrace_depth
-                .store(backtrace.len() as u64, Ordering::Relaxed);
-            let functions: Vec<String> = backtrace
-                .iter()
-                .filter_map(|frame| frame.function.clone())
-                .collect();
-            *self.last_backtrace_functions.write().unwrap() = functions;
-        } else {
-            self.last_backtrace_depth.store(0, Ordering::Relaxed);
-            self.last_backtrace_functions.write().unwrap().clear();
-        }
+        *self.last_backtrace.write().unwrap() = exception.backtrace().unwrap_or_default();
     }
 }
 
@@ -405,15 +388,45 @@ pub fn exception_observer_test_reset() {
 /// Get the last exception backtrace depth.
 #[php_function]
 pub fn exception_observer_test_get_backtrace_depth() -> u64 {
-    get_or_init_exception_observer().get_last_backtrace_depth()
+    get_or_init_exception_observer().get_last_backtrace().len() as u64
 }
 
 /// Get the last exception backtrace function names as a comma-separated string.
 #[php_function]
 pub fn exception_observer_test_get_backtrace_functions() -> String {
     get_or_init_exception_observer()
-        .get_last_backtrace_functions()
+        .get_last_backtrace()
+        .iter()
+        .filter_map(|frame| frame.function.as_deref())
+        .collect::<Vec<_>>()
         .join(",")
+}
+
+/// Get the last exception backtrace frames as `function:line` strings.
+#[php_function]
+pub fn exception_observer_test_get_backtrace_frames() -> Vec<String> {
+    get_or_init_exception_observer()
+        .get_last_backtrace()
+        .iter()
+        .map(|frame| {
+            format!(
+                "{}:{}",
+                frame.function.as_deref().unwrap_or("{main}"),
+                frame.line
+            )
+        })
+        .collect()
+}
+
+/// Calls `ModuleStartup::startup` during a request and returns whether it
+/// refused to run.
+#[php_function]
+pub fn observer_test_startup_outside_minit() -> bool {
+    let built = <(ModuleEntry, ModuleStartup, ModuleAllocations)>::try_from(ModuleBuilder::new(
+        "observer_test_late",
+        "0",
+    ));
+    built.is_ok_and(|(_entry, startup, _allocations)| startup.startup(0, 0).is_err())
 }
 
 /// Wrapper exception observer that delegates to the static instance.
@@ -589,6 +602,8 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(
             exception_observer_test_get_backtrace_functions
         ))
+        .function(wrap_function!(exception_observer_test_get_backtrace_frames))
+        .function(wrap_function!(observer_test_startup_outside_minit))
         // Zend extension handler functions
         .function(wrap_function!(zend_ext_test_get_activate_count))
         .function(wrap_function!(zend_ext_test_get_op_array_handler_count))
@@ -617,6 +632,13 @@ mod tests {
     fn exception_observer_works() {
         assert!(crate::integration::test::run_php(
             "observer/exception_observer.php"
+        ));
+    }
+
+    #[test]
+    fn startup_refused_outside_minit() {
+        assert!(crate::integration::test::run_php(
+            "observer/startup_outside_minit.php"
         ));
     }
 
