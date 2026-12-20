@@ -28,6 +28,7 @@ use std::sync::OnceLock;
 
 use crate::ffi;
 pub use crate::flags::ErrorType;
+use crate::zend::catch_out_of_memory;
 
 /// A single frame in a PHP backtrace.
 #[derive(Debug, Clone)]
@@ -255,21 +256,23 @@ unsafe extern "C" fn error_observer_callback(
 
     let error_type = ErrorType::from_bits_truncate(error_type.cast_unsigned());
 
-    if !observer.should_observe(error_type) {
-        return;
-    }
+    catch_out_of_memory(|| {
+        if !observer.should_observe(error_type) {
+            return;
+        }
 
-    let filename = unsafe { zend_string_to_str(error_filename) };
-    let message_str = unsafe { zend_string_to_str(message) }.unwrap_or("");
+        let filename = unsafe { zend_string_to_str(error_filename) };
+        let message_str = unsafe { zend_string_to_str(message) }.unwrap_or("");
 
-    let info = ErrorInfo {
-        error_type,
-        filename,
-        lineno: error_lineno,
-        message: message_str,
-    };
+        let info = ErrorInfo {
+            error_type,
+            filename,
+            lineno: error_lineno,
+            message: message_str,
+        };
 
-    observer.on_error(&info);
+        observer.on_error(&info);
+    });
 }
 
 /// # Panics

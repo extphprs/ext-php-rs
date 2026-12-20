@@ -43,11 +43,7 @@ pub fn startup_guard(func: impl FnOnce() -> crate::error::Result<()>) -> i32 {
         Ok(Ok(())) => return crate::ffi::ZEND_RESULT_CODE_SUCCESS,
         Ok(Err(err)) => format!("module startup failed: {err}"),
         Err(payload) => {
-            let message = payload
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_owned())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "non-string panic payload".to_owned());
+            let message = crate::zend::panic_message(payload.as_ref());
             format!("module startup panicked: {message}")
         }
     };

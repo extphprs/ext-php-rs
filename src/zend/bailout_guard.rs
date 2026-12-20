@@ -1,10 +1,10 @@
 //! Drops a value even when a PHP bailout skips its frame.
 //!
-//! A bailout is a `longjmp` that the engine makes on a fatal error or on `memory_limit`
-//! exhaustion. The jump skips the Rust frames between the error and the catch point, so
-//! Rust does not run their destructors. `BailoutGuard` moves the value to the heap and
-//! registers a cleanup entry with the innermost [`try_catch`](crate::zend::try_catch)
-//! frame. That frame drops the value when it catches the bailout.
+//! A bailout is a `longjmp` that the engine makes on a fatal error. The jump skips the
+//! Rust frames between the error and the catch point, so Rust does not run their
+//! destructors. `BailoutGuard` moves the value to the heap and registers a cleanup entry
+//! with the innermost [`try_catch`](crate::zend::try_catch) frame. That frame drops the
+//! value when it catches the bailout.
 //!
 //! # Ownership
 //!

@@ -35,6 +35,7 @@ pub fn build_module(module: ModuleBuilder) -> ModuleBuilder {
     module = integration::iterable::build_module(module);
     module = integration::iterator::build_module(module);
     module = integration::magic_method::build_module(module);
+    module = integration::memory_limit::build_module(module);
     module = integration::nullable::build_module(module);
     module = integration::number::build_module(module);
     module = integration::object::build_module(module);

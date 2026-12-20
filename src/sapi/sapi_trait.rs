@@ -481,6 +481,7 @@ unsafe fn run_request_scope<S: Sapi, R>(ctx: &mut S::Context, f: impl FnOnce() -
         // encloses the caller, as the bailout in `f` would have.
         Err(CatchError::Bailout) => unsafe { bailout() },
         Err(CatchError::Panic(message)) => resume_unwind(Box::new(message)),
+        Err(error @ CatchError::OutOfMemory) => resume_unwind(Box::new(error.to_string())),
         Err(error) => panic!("the request closure did not return: {error}"),
     }
 }

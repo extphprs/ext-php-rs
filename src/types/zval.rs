@@ -938,8 +938,8 @@ impl Zval {
     pub fn set_binary<T: Pack>(&mut self, val: Vec<T>) {
         let ptr = T::pack_into(val);
         // SAFETY: Pack::pack_into returns a non-null zend_string from
-        // ext_php_rs_zend_string_init: either a freshly allocated refcounted
-        // string or an interned permanent static (zend_empty_string or
+        // ZendStr::new: either a freshly allocated refcounted string or an
+        // interned permanent static (zend_empty_string or
         // zend_one_char_string[c]) for packed length 0 or 1. Both are valid
         // inputs for ZBox::from_raw; zend_string_release short-circuits on
         // interned strings, matching PHP's own zend_string_release.

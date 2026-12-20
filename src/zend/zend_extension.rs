@@ -21,7 +21,7 @@ use std::ffi::{CString, c_void};
 use std::sync::OnceLock;
 
 use crate::ffi;
-use crate::zend::ExecuteData;
+use crate::zend::{ExecuteData, catch_out_of_memory};
 
 /// Trait for handling low-level Zend Engine hooks via `zend_extension`.
 ///
@@ -239,7 +239,7 @@ unsafe extern "C" fn ext_op_array_handler(op_array: *mut ffi::zend_op_array) {
     if let Some(handler) = get_handler()
         && let Some(op) = unsafe { op_array.as_mut() }
     {
-        handler.on_op_array_compiled(op);
+        catch_out_of_memory(|| handler.on_op_array_compiled(op));
     }
 }
 
@@ -250,7 +250,7 @@ unsafe extern "C" fn ext_statement_handler(execute_data: *mut ffi::zend_execute_
     if let Some(handler) = get_handler()
         && let Some(ex) = unsafe { execute_data.as_ref() }
     {
-        handler.on_statement(ex);
+        catch_out_of_memory(|| handler.on_statement(ex));
     }
 }
 
@@ -261,7 +261,7 @@ unsafe extern "C" fn ext_fcall_begin_handler(execute_data: *mut ffi::zend_execut
     if let Some(handler) = get_handler()
         && let Some(ex) = unsafe { execute_data.as_ref() }
     {
-        handler.on_fcall_begin(ex);
+        catch_out_of_memory(|| handler.on_fcall_begin(ex));
     }
 }
 
@@ -272,7 +272,7 @@ unsafe extern "C" fn ext_fcall_end_handler(execute_data: *mut ffi::zend_execute_
     if let Some(handler) = get_handler()
         && let Some(ex) = unsafe { execute_data.as_ref() }
     {
-        handler.on_fcall_end(ex);
+        catch_out_of_memory(|| handler.on_fcall_end(ex));
     }
 }
 
@@ -283,7 +283,7 @@ unsafe extern "C" fn ext_op_array_ctor(op_array: *mut ffi::zend_op_array) {
     if let Some(handler) = get_handler()
         && let Some(op) = unsafe { op_array.as_mut() }
     {
-        handler.on_op_array_ctor(op);
+        catch_out_of_memory(|| handler.on_op_array_ctor(op));
     }
 }
 
@@ -294,7 +294,7 @@ unsafe extern "C" fn ext_op_array_dtor(op_array: *mut ffi::zend_op_array) {
     if let Some(handler) = get_handler()
         && let Some(op) = unsafe { op_array.as_mut() }
     {
-        handler.on_op_array_dtor(op);
+        catch_out_of_memory(|| handler.on_op_array_dtor(op));
     }
 }
 
@@ -303,7 +303,7 @@ unsafe extern "C" fn ext_op_array_dtor(op_array: *mut ffi::zend_op_array) {
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_message_handler(message: i32, arg: *mut c_void) {
     if let Some(handler) = get_handler() {
-        handler.on_message(message, arg);
+        catch_out_of_memory(|| handler.on_message(message, arg));
     }
 }
 
@@ -315,7 +315,7 @@ unsafe extern "C" fn ext_activate() {
         apply_compiler_flags(cfg);
     }
     if let Some(handler) = get_handler() {
-        handler.on_activate();
+        catch_out_of_memory(|| handler.on_activate());
     }
 }
 
@@ -324,7 +324,7 @@ unsafe extern "C" fn ext_activate() {
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_deactivate() {
     if let Some(handler) = get_handler() {
-        handler.on_deactivate();
+        catch_out_of_memory(|| handler.on_deactivate());
     }
 }
 

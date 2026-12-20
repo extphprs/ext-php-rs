@@ -8,7 +8,7 @@
 //! 1. `exit()`: since PHP 8.0 `exit()` is an unwind exception, not a `longjmp`, so the
 //!    handler returns normally and regular Rust destructors run.
 //!
-//! 2. `BailoutGuard`: on a real bailout (fatal error, `memory_limit`, or
+//! 2. `BailoutGuard`: on a real bailout (fatal error or
 //!    `bailout_test_trigger()` below) the frames are jumped over. Values wrapped in
 //!    `BailoutGuard` are still dropped by the `try_catch` of the exported handler; plain
 //!    values are leaked.

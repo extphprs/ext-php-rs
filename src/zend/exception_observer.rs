@@ -23,6 +23,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::ffi;
+use crate::zend::catch_out_of_memory;
 
 /// Information about a PHP exception passed to observers.
 #[derive(Debug)]
@@ -272,7 +273,7 @@ unsafe extern "C" fn exception_observer_callback(exception: *mut ffi::zend_objec
     if let Some(observer) = get_exception_observer()
         && let Some(info) = (unsafe { ExceptionInfo::from_zend_object(exception) })
     {
-        observer.on_exception(&info);
+        catch_out_of_memory(|| observer.on_exception(&info));
     }
 
     let prev = PREVIOUS_HOOK.load(Ordering::Acquire);

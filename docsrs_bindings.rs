@@ -1020,6 +1020,9 @@ unsafe extern "C" {
         __zend_orig_lineno: u32,
     ) -> *mut ::std::os::raw::c_void;
 }
+unsafe extern "C" {
+    pub fn zend_handle_delayed_oom();
+}
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]
 pub struct _zend_llist_element {
@@ -1225,6 +1228,20 @@ unsafe extern "C" {
     ) -> *mut zval;
 }
 unsafe extern "C" {
+    pub fn zend_hash_fupdate(
+        ht: *mut HashTable,
+        key: *mut zend_string,
+        pData: *mut zval,
+    ) -> *mut zval;
+}
+unsafe extern "C" {
+    pub fn zend_hash_fadd_new(
+        ht: *mut HashTable,
+        key: *mut zend_string,
+        pData: *mut zval,
+    ) -> *mut zval;
+}
+unsafe extern "C" {
     pub fn zend_hash_str_update(
         ht: *mut HashTable,
         key: *const ::std::os::raw::c_char,
@@ -1238,6 +1255,16 @@ unsafe extern "C" {
 }
 unsafe extern "C" {
     pub fn zend_hash_next_index_insert(ht: *mut HashTable, pData: *mut zval) -> *mut zval;
+}
+unsafe extern "C" {
+    pub fn zend_hash_index_fupdate(
+        ht: *mut HashTable,
+        h: zend_ulong,
+        pData: *mut zval,
+    ) -> *mut zval;
+}
+unsafe extern "C" {
+    pub fn zend_hash_next_index_finsert(ht: *mut HashTable, pData: *mut zval) -> *mut zval;
 }
 unsafe extern "C" {
     pub fn zend_hash_del(ht: *mut HashTable, key: *mut zend_string) -> zend_result;

@@ -4,7 +4,7 @@
 //! [`pack`]: https://www.php.net/manual/en/function.pack.php
 //! [`unpack`]: https://www.php.net/manual/en/function.unpack.php
 
-use crate::ffi::{ext_php_rs_zend_string_init, zend_string};
+use crate::ffi::zend_string;
 
 use std::{
     convert::TryFrom,
@@ -16,7 +16,7 @@ use crate::{
     convert::{FromZval, IntoZval},
     error::{Error, Result},
     flags::DataType,
-    types::Zval,
+    types::{ZendStr, Zval},
 };
 
 /// Acts as a wrapper around [`Vec<T>`] where `T` implements [`Pack`]. Primarily
@@ -150,8 +150,10 @@ macro_rules! pack_impl {
         unsafe impl Pack for $t {
             fn pack_into(vec: Vec<Self>) -> *mut zend_string {
                 let len = vec.len() * ($d as usize / 8);
-                let ptr = vec.as_ptr();
-                unsafe { ext_php_rs_zend_string_init(ptr.cast(), len as _, false) }
+                // SAFETY: the elements are plain numbers with no padding, so the
+                // vector is `len` initialized bytes.
+                let bytes = unsafe { std::slice::from_raw_parts(vec.as_ptr().cast::<u8>(), len) };
+                ZendStr::new(bytes, false).into_raw()
             }
 
             fn unpack_into(s: &zend_string) -> Vec<Self> {

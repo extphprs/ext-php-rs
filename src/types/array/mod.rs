@@ -9,17 +9,19 @@ use crate::{
     error::Result,
     ffi::zend_ulong,
     ffi::{
-        _zend_new_array, GC_FLAGS_MASK, GC_FLAGS_SHIFT, HT_MIN_SIZE, zend_array_count,
+        _zend_new_array, GC_FLAGS_MASK, GC_FLAGS_SHIFT, HT_MIN_SIZE,
+        ext_php_rs_zend_hash_index_update, ext_php_rs_zend_hash_next_index_insert,
+        ext_php_rs_zend_hash_str_update, ext_php_rs_zend_hash_update, zend_array_count,
         zend_array_destroy, zend_array_dup, zend_empty_array, zend_hash_clean, zend_hash_del,
-        zend_hash_find, zend_hash_index_del, zend_hash_index_find, zend_hash_index_update,
-        zend_hash_next_index_insert, zend_hash_str_del, zend_hash_str_find, zend_hash_str_update,
-        zend_hash_update,
+        zend_hash_find, zend_hash_index_del, zend_hash_index_find, zend_hash_str_del,
+        zend_hash_str_find,
     },
     flags::{DataType, ZvalTypeFlags},
     types::{
         ZendLong, Zval,
         zval::{DebugParent, fmt_nested},
     },
+    zend::{fallible_alloc, out_of_memory},
 };
 
 mod array_key;
@@ -476,41 +478,73 @@ impl ZendHashTable {
         V: IntoZval,
     {
         let mut val = val.into_zval(false)?;
-        match key.into() {
-            ArrayKey::Long(index) => {
-                unsafe {
-                    #[allow(clippy::cast_sign_loss)]
-                    zend_hash_index_update(self, index as zend_ulong, &raw mut val)
-                };
-            }
-            ArrayKey::String(key) => {
-                unsafe {
-                    // Use raw bytes directly since zend_hash_str_update takes a length.
-                    // This allows keys with embedded null bytes (e.g. PHP property mangling).
-                    zend_hash_str_update(
-                        self,
-                        key.as_str().as_ptr().cast(),
-                        key.len(),
-                        &raw mut val,
-                    )
-                };
-            }
-            ArrayKey::Str(key) => {
-                unsafe {
-                    // Use raw bytes directly since zend_hash_str_update takes a length.
-                    // This allows keys with embedded null bytes (e.g. PHP property mangling).
-                    zend_hash_str_update(self, key.as_ptr().cast(), key.len(), &raw mut val)
-                };
-            }
-            ArrayKey::ZendString(key) => {
-                unsafe {
-                    // zend_hash_update does the addref itself for non-interned strings.
-                    zend_hash_update(self, key.as_ptr().cast_mut(), &raw mut val)
-                };
-            }
-        }
+        // SAFETY: `val` is a live zval, and the table owns its value from here.
+        unsafe { self.update_raw(&key.into(), &raw mut val) };
         val.release();
         Ok(())
+    }
+
+    /// `zend_hash_update` and its siblings for `key`. Returns the slot.
+    ///
+    /// # Safety
+    ///
+    /// `value` must point to a live zval. The table takes its value, unless
+    /// this unwinds with [`out_of_memory`].
+    #[inline]
+    pub(super) unsafe fn update_raw(&mut self, key: &ArrayKey<'_>, value: *mut Zval) -> *mut Zval {
+        let fallible = fallible_alloc();
+        // The string functions take a length, so a key can hold NUL bytes
+        // (PHP property mangling).
+        let slot = unsafe {
+            match key {
+                #[allow(clippy::cast_sign_loss)]
+                ArrayKey::Long(index) => {
+                    ext_php_rs_zend_hash_index_update(self, *index as zend_ulong, value, fallible)
+                }
+                ArrayKey::String(key) => ext_php_rs_zend_hash_str_update(
+                    self,
+                    key.as_ptr().cast(),
+                    key.len(),
+                    value,
+                    fallible,
+                ),
+                ArrayKey::Str(key) => ext_php_rs_zend_hash_str_update(
+                    self,
+                    key.as_ptr().cast(),
+                    key.len(),
+                    value,
+                    fallible,
+                ),
+                ArrayKey::ZendString(key) => {
+                    ext_php_rs_zend_hash_update(self, key.as_ptr().cast_mut(), value, fallible)
+                }
+            }
+        };
+        // An update only fails when the table or the key did not fit in
+        // `memory_limit`.
+        if slot.is_null() {
+            out_of_memory();
+        }
+        slot
+    }
+
+    /// `zend_hash_next_index_insert`. Returns the slot, or null when the next
+    /// index is taken.
+    ///
+    /// # Safety
+    ///
+    /// `value` must point to a live zval. The table takes its value when the
+    /// slot is not null, and not when this unwinds with [`out_of_memory`].
+    #[inline]
+    unsafe fn append_raw(&mut self, value: *mut Zval) -> *mut Zval {
+        let mut nomem = false;
+        let slot = unsafe {
+            ext_php_rs_zend_hash_next_index_insert(self, value, fallible_alloc(), &raw mut nomem)
+        };
+        if nomem {
+            out_of_memory();
+        }
+        slot
     }
 
     /// Inserts an item into the hash table at a specified index, or updates if
@@ -546,10 +580,8 @@ impl ZendHashTable {
         V: IntoZval,
     {
         let mut val = val.into_zval(false)?;
-        unsafe {
-            #[allow(clippy::cast_sign_loss)]
-            zend_hash_index_update(self, key as zend_ulong, &raw mut val)
-        };
+        // SAFETY: `val` is a live zval, and the table owns its value from here.
+        unsafe { self.update_raw(&ArrayKey::Long(key), &raw mut val) };
         val.release();
         Ok(())
     }
@@ -586,7 +618,8 @@ impl ZendHashTable {
         V: IntoZval,
     {
         let mut val = val.into_zval(false)?;
-        unsafe { zend_hash_next_index_insert(self, &raw mut val) };
+        // SAFETY: `val` is a live zval.
+        unsafe { self.append_raw(&raw mut val) };
         val.release();
 
         Ok(())
@@ -1012,6 +1045,28 @@ mod tests {
             ZendEmptyArray.set_zval(&mut target, false).ok()?;
             other.zend_str().map(|s| s.gc.refcount)
         });
+        assert_eq!(refcount, Some(1));
+    }
+
+    #[test]
+    fn insert_at_an_existing_string_key_releases_the_previous_value() {
+        let (len, value, refcount) = Embed::run(|| {
+            let mut previous = Zval::new();
+            previous
+                .set_string("not an interned string value", false)
+                .ok()?;
+            let mut ht = ZendHashTable::new();
+            ht.insert("key", previous.shallow_clone()).ok()?;
+            ht.insert("key", "second").ok()?;
+            Some((
+                ht.len(),
+                ht.get("key").and_then(Zval::string),
+                previous.zend_str().map(|s| s.gc.refcount),
+            ))
+        })
+        .expect("the inserts succeed");
+        assert_eq!(len, 1);
+        assert_eq!(value.as_deref(), Some("second"));
         assert_eq!(refcount, Some(1));
     }
 
