@@ -9,6 +9,11 @@
 #![cfg_attr(docs, feature(doc_cfg))]
 #![cfg_attr(windows, feature(abi_vectorcall))]
 
+#[cfg(all(doctest, feature = "embed", feature = "closure", feature = "anyhow"))]
+mod guide {
+    include!(concat!(env!("OUT_DIR"), "/guide_doctests.rs"));
+}
+
 pub mod alloc;
 pub mod args;
 pub mod binary;

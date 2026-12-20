@@ -84,8 +84,8 @@ impls (`smartstring` 2 for `IntoZval`/`FromZval`) ships in the current line as
   Parameters", "`self_` Parameters"). Say what changed, then show the code: the old
   usage and the new one, as short Rust (and PHP, when PHP-visible) blocks. Link the
   guide page with the full rules instead of repeating them.
-- Mark examples `rust,ignore` unless they compile as a standalone file (skeptic
-  compiles `rust,no_run` blocks as `guide_tests`).
+- Mark examples `rust,ignore` unless they compile as a standalone file (`rust,no_run`
+  blocks are doctests of the root crate).
 - Update the rest of the guide and the rustdoc for the new behaviour in the same PR
   (the macro pages are copied into `crates/macros/src/lib.rs` with
   `tools/update_lib_docs.sh`).

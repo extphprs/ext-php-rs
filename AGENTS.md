@@ -137,8 +137,10 @@ reach, say so and ask. List any workaround explicitly in the report.
   `cargo test --release --workspace --features closure,anyhow,runtime,observer`.
 - New macro behaviour gets an expansion test in `crates/macros/tests/expand/` and, for
   every new error, a trybuild case in `tests/ui/` (skill `proc-macros`).
-- Guide code blocks are compiled by skeptic (`guide_tests`): `rust,no_run` blocks must
-  compile, `rust,ignore` blocks are not checked.
+- Guide code blocks are doctests of the root crate (`build.rs` includes every
+  `guide/src` page, gated on `embed`, `closure` and `anyhow`): `rust,no_run` blocks
+  must compile, `rust,ignore` blocks are not checked. Run them with `cargo test --doc
+  --features closure,embed,anyhow,smartstring,observer,indexmap`.
 - PHP test scripts are formatted and linted with mago (`mago.toml`). Some rules are off
   on purpose there; read the reason before you write around one. Run it as CI does, on
   the whole tree and with no path arguments (a path argument skips files and hides

@@ -64,8 +64,9 @@ due to the need of a running PHP interpreter.
 
 ### Testing macros
 
-To test macro expansion, we use [`runtime-macros`](https://github.com/jeremydavis519/runtime-macros) in conjunction
-with the [`macro-test`](https://github.com/eupn/macrotest) crate.
+To test macro expansion, we use the [`macrotest`](https://github.com/eupn/macrotest) crate. The `test_expand`
+unit test in `crates/macros/src/lib.rs` also runs every macro over the same files, so coverage tools see the
+macro code.
 
 To add new tests add a file inside the `tests/expand` directory. After running the tests, a new `<name>.expanded.rs`
 file will be created in the same directory. This file contains the expanded macro code. Verify that the
