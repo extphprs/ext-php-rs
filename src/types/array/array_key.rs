@@ -5,10 +5,22 @@ use crate::{
     flags::DataType,
     types::{ZendLong, ZendStr, Zval},
 };
-use std::{convert::TryFrom, fmt::Display};
+use std::{
+    cmp::Ordering,
+    convert::TryFrom,
+    fmt::Display,
+    hash::{Hash, Hasher},
+};
 
 /// Represents the key of a PHP array, which can be either a long or a string.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// Two string keys are equal when their bytes are equal, whatever the variant.
+/// So `ArrayKey::String("a".into())`, `ArrayKey::Str("a")` and an
+/// `ArrayKey::ZendString` that holds `"a"` are equal and have the same hash.
+/// A `Long` key is never equal to a string key, also when the string is
+/// numeric. A `Long` key sorts before all string keys. String keys sort by
+/// their bytes.
+#[derive(Debug, Clone)]
 pub enum ArrayKey<'a> {
     /// A numerical key, in the range of a PHP `int`.
     /// In Zend API it's represented by `zend_ulong`, so the value needs to be
@@ -80,7 +92,23 @@ impl TryFrom<ArrayKey<'_>> for i64 {
     }
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum KeyView<'k> {
+    Long(ZendLong),
+    Bytes(&'k [u8]),
+}
+
 impl ArrayKey<'_> {
+    #[inline]
+    fn view(&self) -> KeyView<'_> {
+        match self {
+            ArrayKey::Long(key) => KeyView::Long(*key),
+            ArrayKey::String(key) => KeyView::Bytes(key.as_bytes()),
+            ArrayKey::Str(key) => KeyView::Bytes(key.as_bytes()),
+            ArrayKey::ZendString(key) => KeyView::Bytes(key.as_bytes()),
+        }
+    }
+
     /// Check if the key is an integer.
     ///
     /// # Returns
@@ -92,6 +120,36 @@ impl ArrayKey<'_> {
             ArrayKey::Long(_) => true,
             ArrayKey::String(_) | ArrayKey::Str(_) | ArrayKey::ZendString(_) => false,
         }
+    }
+}
+
+impl PartialEq for ArrayKey<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.view() == other.view()
+    }
+}
+
+impl Eq for ArrayKey<'_> {}
+
+impl PartialOrd for ArrayKey<'_> {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ArrayKey<'_> {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.view().cmp(&other.view())
+    }
+}
+
+impl Hash for ArrayKey<'_> {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.view().hash(state);
     }
 }
 
@@ -194,8 +252,12 @@ impl<'a> FromZval<'a> for ArrayKey<'_> {
 #[cfg(feature = "embed")]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::cmp::Ordering;
+    use std::collections::{BTreeMap, HashMap};
+
+    use crate::embed::Embed;
     use crate::error::Error;
-    use crate::types::{ArrayKey, ZendLong};
+    use crate::types::{ArrayKey, ZendLong, ZendStr};
 
     #[test]
     fn test_string_try_from_array_key() {
@@ -321,5 +383,73 @@ mod tests {
         let result: crate::error::Result<i64, _> = key.try_into();
         assert!(result.is_ok());
         assert_eq!(result.unwrap(), 0);
+    }
+
+    #[test]
+    fn string_variants_are_equal_by_bytes() {
+        let results = Embed::run(|| {
+            let key = ZendStr::new("key", false);
+            let zend = ArrayKey::ZendString(&key);
+            Some([
+                ArrayKey::String("key".to_string()) == zend,
+                ArrayKey::Str("key") == zend,
+                zend == ArrayKey::String("key".to_string()),
+                ArrayKey::String("key".to_string()) == ArrayKey::Str("key"),
+            ])
+        });
+        assert_eq!(results, Some([true; 4]));
+        assert_ne!(ArrayKey::Str("1"), ArrayKey::Long(1));
+        assert_ne!(ArrayKey::Str("a"), ArrayKey::String("b".to_string()));
+    }
+
+    #[test]
+    fn hash_map_keyed_by_zend_string_finds_any_string_variant() {
+        let found = Embed::run(|| {
+            let key = ZendStr::new("key", false);
+            let map = HashMap::from([(ArrayKey::ZendString(&key), 1), (ArrayKey::Long(7), 2)]);
+            Some((
+                map.get(&ArrayKey::String("key".to_string())).copied(),
+                map.get(&ArrayKey::Str("key")).copied(),
+                map.get(&ArrayKey::Str("7")).copied(),
+            ))
+        });
+        assert_eq!(found, Some((Some(1), Some(1), None)));
+    }
+
+    #[test]
+    fn btree_map_sorts_long_keys_first_then_string_keys_by_bytes() {
+        let (ordered, found) = Embed::run(|| {
+            let a = ZendStr::new("a", false);
+            let map = BTreeMap::from([
+                (ArrayKey::Str("b"), 1),
+                (ArrayKey::ZendString(&a), 2),
+                (ArrayKey::Long(5), 3),
+                (ArrayKey::String("c".to_string()), 4),
+                (ArrayKey::Long(-1), 5),
+            ]);
+            let ordered = map.keys().map(ToString::to_string).collect::<Vec<_>>();
+            (ordered, map.get(&ArrayKey::Str("a")).copied())
+        });
+        assert_eq!(ordered, ["-1", "5", "a", "b", "c"]);
+        assert_eq!(found, Some(2));
+    }
+
+    #[test]
+    fn non_utf8_string_keys_compare_by_bytes() {
+        let results = Embed::run(|| {
+            let invalid = ZendStr::new(b"a\xff", false);
+            let same = ZendStr::new(b"a\xff", false);
+            let key = ArrayKey::ZendString(&invalid);
+            Some((
+                key == ArrayKey::ZendString(&same),
+                key.cmp(&ArrayKey::Str("b")),
+                key.cmp(&ArrayKey::String("a".to_string())),
+                key == ArrayKey::String("a\u{ff}".to_string()),
+            ))
+        });
+        assert_eq!(
+            results,
+            Some((true, Ordering::Less, Ordering::Greater, false))
+        );
     }
 }

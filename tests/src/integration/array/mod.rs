@@ -5,7 +5,7 @@ use ext_php_rs::{
     ffi::HashTable,
     php_function,
     prelude::ModuleBuilder,
-    types::{ArrayKey, ZendEmptyArray, ZendHashTable, ZendLong, Zval},
+    types::{ArrayKey, ZendEmptyArray, ZendHashTable, ZendLong, ZendObject, Zval},
     wrap_function,
 };
 
@@ -146,6 +146,76 @@ pub fn test_array_remove_index(a: &mut ZendHashTable, index: ZendLong) -> Option
     a.remove_index(index)
 }
 
+fn key_zval(key: &ArrayKey<'_>) -> Zval {
+    match key {
+        ArrayKey::Long(index) => index.into_zval(false),
+        _ => key.to_string().into_zval(false),
+    }
+    .unwrap()
+}
+
+fn entry_row((key, value): (ArrayKey<'_>, &Zval)) -> Vec<Zval> {
+    let variant = match key {
+        ArrayKey::Long(_) => "Long",
+        ArrayKey::String(_) => "String",
+        ArrayKey::Str(_) => "Str",
+        ArrayKey::ZendString(_) => "ZendString",
+    };
+    vec![
+        variant.into_zval(false).unwrap(),
+        key_zval(&key),
+        value.shallow_clone(),
+    ]
+}
+
+#[php_function]
+pub fn test_array_iter(a: &ZendHashTable) -> Vec<Vec<Zval>> {
+    a.iter().map(entry_row).collect()
+}
+
+#[php_function]
+pub fn test_array_iter_rev(a: &ZendHashTable) -> Vec<Vec<Zval>> {
+    a.iter().rev().map(entry_row).collect()
+}
+
+#[php_function]
+pub fn test_array_iter_meet(a: &ZendHashTable) -> Vec<Vec<Zval>> {
+    let mut iter = a.iter();
+    (0..a.len() + 2)
+        .map(|step| {
+            let item = if step % 2 == 0 {
+                iter.next()
+            } else {
+                iter.next_back()
+            };
+            let key = item.map_or_else(Zval::null, |(key, _)| key_zval(&key));
+            vec![key, iter.len().into_zval(false).unwrap()]
+        })
+        .collect()
+}
+
+#[php_function]
+pub fn test_array_iter_object_properties(object: &ZendObject) -> Vec<Zval> {
+    let properties = object.get_properties().unwrap();
+    let rows = |iter: &mut dyn Iterator<Item = (ArrayKey<'_>, &Zval)>| {
+        iter.map(|(key, value)| vec![key_zval(&key), value.long().into_zval(false).unwrap()])
+            .collect::<Vec<_>>()
+            .into_zval(false)
+            .unwrap()
+    };
+    let mut iter = properties.iter();
+    let before = iter.len();
+    iter.next();
+    iter.next_back();
+    vec![
+        rows(&mut properties.iter()),
+        rows(&mut properties.iter().rev()),
+        properties.len().into_zval(false).unwrap(),
+        before.into_zval(false).unwrap(),
+        iter.len().into_zval(false).unwrap(),
+    ]
+}
+
 pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     builder
         .function(wrap_function!(test_array))
@@ -167,6 +237,10 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(test_array_mut_empty))
         .function(wrap_function!(test_array_get_mut))
         .function(wrap_function!(test_array_get_index_mut))
+        .function(wrap_function!(test_array_iter))
+        .function(wrap_function!(test_array_iter_rev))
+        .function(wrap_function!(test_array_iter_meet))
+        .function(wrap_function!(test_array_iter_object_properties))
 }
 
 #[cfg(test)]
@@ -174,6 +248,11 @@ mod tests {
     #[test]
     fn array_works() {
         assert!(crate::integration::test::run_php("array/array.php"));
+    }
+
+    #[test]
+    fn array_iter_works() {
+        assert!(crate::integration::test::run_php("array/iter.php"));
     }
 
     #[test]

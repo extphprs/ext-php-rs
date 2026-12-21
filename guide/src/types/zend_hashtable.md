@@ -70,9 +70,40 @@ pub fn read_array(arr: &ZendHashTable) {
 # fn main() {}
 ```
 
-A PHP string key can contain bytes that are not UTF-8. The iterator gives this
-key as `ArrayKey::ZendString`. It gives all other string keys as
-`ArrayKey::String`.
+The iterator gives an integer key as `ArrayKey::Long`. It gives each string key
+as `ArrayKey::ZendString`, with no copy. A PHP string key can contain bytes
+that are not UTF-8. `ZendHashTable::keys()` gives only the keys.
+
+String keys compare by their bytes. A `ZendString` key is equal to the `String`
+or `Str` key with the same bytes.
+
+```rust,no_run
+# #![cfg_attr(windows, feature(abi_vectorcall))]
+# extern crate ext_php_rs;
+use ext_php_rs::prelude::*;
+use ext_php_rs::types::{ArrayKey, ZendHashTable};
+
+#[php_function]
+pub fn first_string_key(arr: &ZendHashTable) -> Option<String> {
+    arr.iter().find_map(|(key, _)| match key {
+        ArrayKey::ZendString(key) => key.as_str().ok().map(str::to_owned),
+        _ => None,
+    })
+}
+
+#[php_function]
+pub fn has_name(arr: &ZendHashTable) -> bool {
+    arr.iter().any(|(key, _)| key == ArrayKey::Str("name"))
+}
+# fn main() {}
+```
+
+```php
+<?php
+
+var_dump(first_string_key([5 => 'a', 'name' => 'b'])); // string(4) "name"
+var_dump(has_name(['name' => 'John'])); // bool(true)
+```
 
 An integer key is a `ZendLong`, which has the size of a PHP `int`. On 32-bit
 PHP, an `i64`, `u64` or `usize` key out of this range becomes a string key. PHP

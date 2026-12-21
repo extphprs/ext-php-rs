@@ -551,6 +551,7 @@ pub const E_USER_DEPRECATED: u32 = 16384;
 pub const E_ALL: u32 = 30719;
 pub const E_CORE: u32 = 48;
 pub const E_FATAL_ERRORS: u32 = 4437;
+pub const HASH_FLAG_PACKED: u32 = 4;
 pub const DEBUG_BACKTRACE_IGNORE_ARGS: u32 = 2;
 pub const ZEND_LAZY_OBJECT_STRATEGY_PROXY: u32 = 1;
 pub const ZEND_LAZY_OBJECT_STRATEGY_GHOST: u32 = 2;

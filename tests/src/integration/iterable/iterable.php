@@ -12,6 +12,7 @@ assert((string) $param->getType() === 'iterable', 'parameter should be declared 
 assert(iterable_count([]) === 0);
 assert(iterable_count([1, 2, 3]) === 3);
 assert(iterable_keys_to_string(['a' => 1, 'b' => 2]) === 'a,b');
+assert(iterable_keys_to_string([str_repeat('k', 3) => 1, 'b' => 2]) === 'kkk,b');
 assert(iterable_values_to_string([10, 20, 30]) === '10,20,30');
 
 // Generators reach Iterable through the Traversable variant, which is the
