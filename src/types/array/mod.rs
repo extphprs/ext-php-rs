@@ -58,18 +58,23 @@ pub use iterators::{Iter, Keys, Values};
 /// ```
 pub type ZendHashTable = crate::ffi::HashTable;
 
+fn live(bucket: &Zval) -> Option<&Zval> {
+    let value = bucket.indirect().unwrap_or(bucket);
+    (!value.is_undef()).then_some(value)
+}
+
+fn live_mut(bucket: &mut Zval) -> Option<&mut Zval> {
+    let value = if bucket.is_indirect() {
+        bucket.indirect_mut()?
+    } else {
+        bucket
+    };
+    (!value.is_undef()).then_some(value)
+}
+
 // Clippy complains about there being no `is_empty` function when implementing
 // on the alias `ZendStr` :( <https://github.com/rust-lang/rust-clippy/issues/7702>
 #[allow(clippy::len_without_is_empty)]
-/// Copies the value a bucket holds, so it survives the bucket's removal.
-///
-/// A symbol table stores `IS_INDIRECT` zvals pointing at compiled-variable slots;
-/// those are engine-internal and never valid as a returned value, so the copy
-/// is taken from the slot they point to.
-fn removed_value(bucket: &Zval) -> Zval {
-    bucket.indirect().unwrap_or(bucket).shallow_clone()
-}
-
 impl ZendHashTable {
     /// Creates a new, empty, PHP hashtable, returned inside a [`ZBox`].
     ///
@@ -204,21 +209,38 @@ impl ZendHashTable {
     where
         K: Into<ArrayKey<'a>>,
     {
-        match key.into() {
-            ArrayKey::Long(index) => unsafe {
+        self.get_key(&key.into())
+    }
+
+    fn find(&self, key: &ArrayKey<'_>) -> *mut Zval {
+        // SAFETY: `self` is a live table. Each string pointer and length
+        // describe the bytes of `key`, which outlives the call, and the lookups
+        // keep no pointer to the key. The table is only read.
+        unsafe {
+            match key {
                 #[allow(clippy::cast_sign_loss)]
-                zend_hash_index_find(self, index as zend_ulong).as_ref()
-            },
-            ArrayKey::String(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_ref()
-            },
-            ArrayKey::Str(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_ref()
-            },
-            ArrayKey::ZendString(key) => unsafe {
-                zend_hash_find(self, key.as_ptr().cast_mut()).as_ref()
-            },
+                ArrayKey::Long(index) => zend_hash_index_find(self, *index as zend_ulong),
+                ArrayKey::String(key) => {
+                    zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _)
+                }
+                ArrayKey::Str(key) => zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _),
+                ArrayKey::ZendString(key) => zend_hash_find(self, key.as_ptr().cast_mut()),
+            }
         }
+    }
+
+    fn get_key(&self, key: &ArrayKey<'_>) -> Option<&Zval> {
+        // SAFETY: `find` returns null or a pointer to a live bucket of `self`.
+        // Buckets only move when the table changes, which the shared borrow of
+        // `self` rules out for the returned lifetime.
+        unsafe { self.find(key).as_ref() }.and_then(live)
+    }
+
+    fn get_key_mut(&mut self, key: &ArrayKey<'_>) -> Option<&mut Zval> {
+        // SAFETY: `find` returns null or a pointer to a live bucket of `self`.
+        // The exclusive borrow of `self` keeps the table unchanged and the
+        // bucket unaliased for the returned lifetime.
+        unsafe { self.find(key).as_mut() }.and_then(live_mut)
     }
 
     /// Attempts to retrieve a mutable reference to a value in the hash table
@@ -267,21 +289,7 @@ impl ZendHashTable {
     where
         K: Into<ArrayKey<'a>>,
     {
-        match key.into() {
-            ArrayKey::Long(index) => unsafe {
-                #[allow(clippy::cast_sign_loss)]
-                zend_hash_index_find(self, index as zend_ulong).as_mut()
-            },
-            ArrayKey::String(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_mut()
-            },
-            ArrayKey::Str(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_mut()
-            },
-            ArrayKey::ZendString(key) => unsafe {
-                zend_hash_find(self, key.as_ptr().cast_mut()).as_mut()
-            },
-        }
+        self.get_key_mut(&key.into())
     }
 
     /// Attempts to retrieve a value from the hash table with an index.
@@ -308,10 +316,7 @@ impl ZendHashTable {
     /// ```
     #[must_use]
     pub fn get_index(&self, key: ZendLong) -> Option<&Zval> {
-        #[allow(clippy::cast_sign_loss)]
-        unsafe {
-            zend_hash_index_find(self, key as zend_ulong).as_ref()
-        }
+        self.get_key(&ArrayKey::Long(key))
     }
 
     /// Attempts to retrieve a mutable reference to a value in the hash table
@@ -357,10 +362,7 @@ impl ZendHashTable {
     /// ```
     #[must_use]
     pub fn get_index_mut(&mut self, key: ZendLong) -> Option<&mut Zval> {
-        unsafe {
-            #[allow(clippy::cast_sign_loss)]
-            zend_hash_index_find(self, key as zend_ulong).as_mut()
-        }
+        self.get_key_mut(&ArrayKey::Long(key))
     }
 
     /// Attempts to remove a value from the hash table with a string key.
@@ -392,7 +394,7 @@ impl ZendHashTable {
         K: Into<ArrayKey<'a>>,
     {
         let key = key.into();
-        let removed = self.get(key.clone()).map(removed_value);
+        let removed = self.get_key(&key).map(Zval::shallow_clone);
         let result = match key {
             ArrayKey::Long(index) => unsafe {
                 #[allow(clippy::cast_sign_loss)]
@@ -435,7 +437,7 @@ impl ZendHashTable {
     /// assert_eq!(ht.len(), 0);
     /// ```
     pub fn remove_index(&mut self, key: ZendLong) -> Option<Zval> {
-        let removed = self.get(key).map(removed_value);
+        let removed = self.get_index(key).map(Zval::shallow_clone);
         let result = unsafe {
             #[allow(clippy::cast_sign_loss)]
             zend_hash_index_del(self, key as zend_ulong)
@@ -492,6 +494,18 @@ impl ZendHashTable {
     /// this unwinds with [`out_of_memory`].
     #[inline]
     pub(super) unsafe fn update_raw(&mut self, key: &ArrayKey<'_>, value: *mut Zval) -> *mut Zval {
+        // SAFETY: `find` returns null or a pointer to a live bucket of `self`,
+        // and the exclusive borrow of `self` leaves it unaliased.
+        if let Some(slot) = unsafe { self.find(key).as_mut() }.and_then(Zval::indirect_mut) {
+            let flags = slot.u2;
+            // SAFETY: by this function's precondition `value` points to a live
+            // zval whose value the table takes. The bitwise copy becomes the
+            // only owner, and the caller gives up its copy.
+            let old = std::mem::replace(slot, unsafe { value.read() });
+            slot.u2 = flags;
+            drop(old);
+            return slot;
+        }
         let fallible = fallible_alloc();
         // The string functions take a length, so a key can hold NUL bytes
         // (PHP property mangling).
@@ -836,21 +850,7 @@ impl ZendHashTable {
     /// ```
     #[must_use]
     pub fn has_key(&self, key: &ArrayKey<'_>) -> bool {
-        match key {
-            ArrayKey::Long(index) => unsafe {
-                #[allow(clippy::cast_sign_loss)]
-                !zend_hash_index_find(self, *index as zend_ulong).is_null()
-            },
-            ArrayKey::String(key) => unsafe {
-                !zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).is_null()
-            },
-            ArrayKey::Str(key) => unsafe {
-                !zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).is_null()
-            },
-            ArrayKey::ZendString(key) => unsafe {
-                !zend_hash_find(self, key.as_ptr().cast_mut()).is_null()
-            },
-        }
+        self.get_key(key).is_some()
     }
 
     /// Determines whether this hashtable is immutable.

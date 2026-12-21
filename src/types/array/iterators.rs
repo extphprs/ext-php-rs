@@ -63,11 +63,7 @@ impl<'a> Slot<'a> {
 
     #[inline]
     fn live(self) -> Option<Self> {
-        let value = self.value.indirect().unwrap_or(self.value);
-        if value.is_undef() {
-            return None;
-        }
-        Some(Slot { value, ..self })
+        super::live(self.value).map(|value| Slot { value, ..self })
     }
 }
 

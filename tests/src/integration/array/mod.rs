@@ -1,11 +1,14 @@
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ptr,
+};
 
 use ext_php_rs::{
     convert::IntoZval,
-    ffi::HashTable,
+    ffi::{HashTable, zend_std_get_properties},
     php_function,
     prelude::ModuleBuilder,
-    types::{ArrayKey, ZendEmptyArray, ZendHashTable, ZendLong, ZendObject, Zval},
+    types::{ArrayKey, Entry, ZendEmptyArray, ZendHashTable, ZendLong, ZendObject, Zval},
     wrap_function,
 };
 
@@ -241,6 +244,36 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(test_array_iter_rev))
         .function(wrap_function!(test_array_iter_meet))
         .function(wrap_function!(test_array_iter_object_properties))
+        .function(wrap_function!(test_array_object_property_lookups))
+}
+
+#[php_function]
+pub fn test_array_object_property_lookups(object: &mut ZendObject) -> Vec<Zval> {
+    // SAFETY: `object` is a live object that PHP lends for this call.
+    // `zend_std_get_properties` returns its property table, which the object
+    // owns and keeps alive for the call, and no other reference to the table
+    // exists while `properties` is used.
+    let properties = unsafe { &mut *zend_std_get_properties(ptr::from_mut(object)) };
+    let has_b = properties.has_key(&ArrayKey::from("b"));
+    let get_b = properties.get("b").is_some();
+    let get_a = properties.get("a").and_then(Zval::long);
+    if let Some(a) = properties.get_mut("a") {
+        a.set_long(10);
+    }
+    let occupied_a = match properties.entry("a") {
+        Entry::Occupied(entry) => entry.get().and_then(Zval::long),
+        Entry::Vacant(_) => None,
+    };
+    let vacant_b = matches!(properties.entry("b"), Entry::Vacant(_));
+    properties.entry("b").or_insert(20).unwrap();
+    properties.insert("c", 30).unwrap();
+    vec![
+        has_b.into_zval(false).unwrap(),
+        get_b.into_zval(false).unwrap(),
+        get_a.into_zval(false).unwrap(),
+        occupied_a.into_zval(false).unwrap(),
+        vacant_b.into_zval(false).unwrap(),
+    ]
 }
 
 #[cfg(test)]
@@ -253,6 +286,11 @@ mod tests {
     #[test]
     fn array_iter_works() {
         assert!(crate::integration::test::run_php("array/iter.php"));
+    }
+
+    #[test]
+    fn array_object_property_lookups_work() {
+        assert!(crate::integration::test::run_php("array/properties.php"));
     }
 
     #[test]
