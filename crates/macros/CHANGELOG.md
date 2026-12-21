@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.13.4](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-derive-v0.13.3...ext-php-rs-derive-v0.13.4) - 2026-12-21
+
+### Other
+- *(deps)* Drop skeptic and runtime-macros, the last syn 2 users ([#903](https://github.com/extphprs/ext-php-rs/pull/903)) (by @ptondereau) [[#903](https://github.com/extphprs/ext-php-rs/issues/903)] 
+- *(macro)* Drop itertools and check enum discriminants in one pass ([#902](https://github.com/extphprs/ext-php-rs/pull/902)) (by @ptondereau) [[#902](https://github.com/extphprs/ext-php-rs/issues/902)] 
 ## [0.13.3](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-derive-v0.13.2...ext-php-rs-derive-v0.13.3) - 2026-12-17
 
 ### Other

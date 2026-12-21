@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## [0.18.0](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.4...ext-php-rs-v0.18.0) - 2026-12-21
+
+### BREAKING CHANGES
+
+- *(array)* [**breaking**] Iterate hash table buckets directly ([#904](https://github.com/extphprs/ext-php-rs/pull/904)) (by @ptondereau) [[#904](https://github.com/extphprs/ext-php-rs/issues/904)] 
+- *(sapi)* [**breaking**] Make custom SAPIs and worker mode sound ([#895](https://github.com/extphprs/ext-php-rs/pull/895)) (by @ptondereau) [[#895](https://github.com/extphprs/ext-php-rs/issues/895)] 
+
+### Fixed
+- *(observer)* Refuse registration outside startup MINIT and fix internal frame lines ([#901](https://github.com/extphprs/ext-php-rs/pull/901)) (by @ptondereau) [[#901](https://github.com/extphprs/ext-php-rs/issues/901)] 
+- *(types)* Use fallible alloc for PHP strings and arrays ([#900](https://github.com/extphprs/ext-php-rs/pull/900)) (by @bukka) [[#900](https://github.com/extphprs/ext-php-rs/issues/900)] 
+
+### Other
+- *(deps)* Drop skeptic and runtime-macros, the last syn 2 users ([#903](https://github.com/extphprs/ext-php-rs/pull/903)) (by @ptondereau) [[#903](https://github.com/extphprs/ext-php-rs/issues/903)] 
+- *(macro)* Drop itertools and check enum discriminants in one pass ([#902](https://github.com/extphprs/ext-php-rs/pull/902)) (by @ptondereau) [[#902](https://github.com/extphprs/ext-php-rs/issues/902)] 
+- Share the LLVM setup and cut runner minutes per pull request ([#905](https://github.com/extphprs/ext-php-rs/pull/905)) (by @ptondereau) [[#905](https://github.com/extphprs/ext-php-rs/issues/905)] 
 ## [0.17.4](https://github.com/extphprs/ext-php-rs/compare/ext-php-rs-v0.17.3...ext-php-rs-v0.17.4) - 2026-12-16
 
 ### Added
