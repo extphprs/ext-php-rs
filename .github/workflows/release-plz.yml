@@ -58,24 +58,10 @@ jobs:
           debug: true
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-config" >> $GITHUB_ENV
       - name: Authenticate to crates.io
         uses: rust-lang/crates-io-auth-action@v1
         id: auth
@@ -115,24 +101,10 @@ jobs:
           php-version: ${{ env.php_version }}
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-config" >> $GITHUB_ENV
       - name: Authenticate to crates.io
         uses: rust-lang/crates-io-auth-action@v1
         id: auth

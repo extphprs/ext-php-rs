@@ -8,9 +8,6 @@ on:
 concurrency:
   group: coverage-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-env:
-  # increment this manually to force cache eviction
-  RUST_CACHE_PREFIX: "v0-rust"
 
 jobs:
   test:
@@ -37,26 +34,10 @@ jobs:
           toolchain: stable
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-config" >> $GITHUB_ENV
       - name: Install Cargo expand
         uses: dtolnay/install@cargo-expand
       - name: Install cargo-llvm-cov

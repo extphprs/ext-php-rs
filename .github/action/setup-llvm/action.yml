@@ -1,0 +1,28 @@
+name: Setup LLVM
+description: Install a cached LLVM and point bindgen at its libclang.
+inputs:
+  version:
+    description: LLVM major version.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Cache LLVM and Clang
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/llvm-${{ inputs.version }}
+        key: ${{ runner.os }}-${{ runner.arch }}-llvm-${{ inputs.version }}
+    - name: Install LLVM and Clang
+      uses: KyleMayes/install-llvm-action@v2
+      with:
+        version: ${{ inputs.version }}
+        directory: ${{ runner.temp }}/llvm-${{ inputs.version }}
+        cached: ${{ steps.cache.outputs.cache-hit }}
+    - name: Configure Clang
+      shell: bash
+      env:
+        LLVM_DIR: ${{ runner.temp }}/llvm-${{ inputs.version }}
+      run: |
+        echo "LIBCLANG_PATH=${LLVM_DIR}/lib" >> "${GITHUB_ENV}"
+        echo "LLVM_CONFIG_PATH=${LLVM_DIR}/bin/llvm-config" >> "${GITHUB_ENV}"
