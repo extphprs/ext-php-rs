@@ -18,11 +18,10 @@ concurrency:
 jobs:
   lint-bindings:
     name: Lint bindings
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - name: Check docsrs_bindings.rs
         run: tools/update_bindings.sh && git diff --exit-code docsrs_bindings.rs

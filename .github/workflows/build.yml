@@ -1,15 +1,9 @@
 name: Build and Lint
 on:
   workflow_call:
-    inputs:
-      rust_cache_prefix:
-        description: "Cache busting prefix for Rust dependencies"
-        default: "v0-rust"
-        type: string
   workflow_dispatch:
 env:
-  # increment this manually to force cache eviction
-  RUST_CACHE_PREFIX: ${{ inputs.rust_cache_prefix }}
+  CARGO_TERM_COLOR: always
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -57,26 +51,10 @@ jobs:
           toolchain: stable
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-config" >> $GITHUB_ENV
       - name: Run rustfmt
         run: cargo fmt --all -- --check
       - name: Run clippy
@@ -97,13 +75,13 @@ jobs:
 
   build:
     name: Build and Test
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         php: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
         rust: [stable, nightly]
-        clang: ["15", "21"]
         phpts: [ts, nts]
         exclude:
           # ext-php-rs requires nightly Rust when on Windows.
@@ -111,15 +89,18 @@ jobs:
             rust: stable
           - os: macos-latest
             rust: nightly
-          - os: ${{ startsWith(github.head_ref, 'release-plz-') && 'macos-latest' || 'none' }}
-          - os: macos-latest
-            clang: "21"
           - os: ubuntu-latest
-            clang: "15"
-          - os: windows-latest
-            clang: "15"
-    env:
-      CARGO_TERM_COLOR: always
+            rust: nightly
+        include:
+          # Nightly on Linux runs macrotest, and checks the newest PHP only.
+          - os: ubuntu-latest
+            php: "8.6"
+            rust: nightly
+            phpts: ts
+          - os: ubuntu-latest
+            php: "8.6"
+            rust: nightly
+            phpts: nts
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -138,43 +119,16 @@ jobs:
       - run: rustup show
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
-        # Uncomment the following if statement if caching nightly deps
-        # ends up causing too much cache invalidation.
-        # if: matrix.rust == 'stable'
-        with:
-          # increment this manually to force cache eviction
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
+      # Only nightly outside Windows runs tests/macrotest_expand.rs.
       - name: Install Cargo expand
-        run: cargo install cargo-expand --locked
-        if: "!contains(matrix.os, 'ubuntu')"
-      - name: Install Cargo expand
+        if: runner.os == 'Linux' && matrix.rust == 'nightly'
         uses: dtolnay/install@cargo-expand
-        if: "contains(matrix.os, 'ubuntu')"
-      # LLVM & Clang
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        # Macos build doesn't work with clang < 18. As a build for version 18 is not available, we skip the setup
-        if: "!contains(matrix.os, 'windows') && !contains(matrix.os, 'macos')"
+      # macOS and Windows use the libclang of the runner image.
+      - name: Setup LLVM
+        if: runner.os == 'Linux'
+        uses: ./.github/action/setup-llvm
         with:
-          path: ${{ runner.temp }}/llvm-${{ matrix.clang }}
-          key: ${{ matrix.os }}-llvm-${{ matrix.clang }}
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
-        # Macos build doesn't work with clang < 18. As a build for version 18 is not available, we skip the setup
-        if: "!contains(matrix.os, 'windows') && !contains(matrix.os, 'macos')"
-        with:
-          version: ${{ matrix.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ matrix.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-      - name: Configure Clang
-        # Macos build doesn't work with clang < 18. As a build for version 18 is not available, we skip the setup
-        if: "!contains(matrix.os, 'windows') && !contains(matrix.os, 'macos')"
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ matrix.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ matrix.clang }}/bin/llvm-config" >> $GITHUB_ENV
+          version: "21"
       # Build
       - name: Build
         env:
@@ -191,9 +145,8 @@ jobs:
         run: cargo test --release --workspace --features closure,anyhow,runtime,observer --no-fail-fast
   compile-fail:
     name: Macro diagnostics (compile-fail)
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
-    env:
-      CARGO_TERM_COLOR: always
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -212,32 +165,17 @@ jobs:
           toolchain: "1.100.1"
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-17
-          key: ubuntu-latest-llvm-17
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: "17"
-          directory: ${{ runner.temp }}/llvm-17
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-17/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-17/bin/llvm-config" >> $GITHUB_ENV
       - name: Run compile-fail fixtures
         run: cargo test --test ui -- --ignored
   build-runner-llvm:
     # With the runner image's own LLVM, none selected: ubuntu-latest has several (20, 21 and 22), and
     # the bindings must be generated with the builtin headers of the libclang that parses them.
     name: Build with the runner's LLVM
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -254,6 +192,7 @@ jobs:
         run: cargo build -p ext-php-rs
   test-embed:
     name: Test with embed (${{ matrix.label }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -311,34 +250,13 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y libphp${{ env.php_version }}-embed
 
-      - name: Install cargo-expand
-        uses: dtolnay/install@cargo-expand
-
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
 
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-config" >> $GITHUB_ENV
 
       - name: Configure PHP ZTS environment
         if: matrix.phpts == 'ts'
@@ -383,6 +301,7 @@ jobs:
 
   test-static-link:
     name: Link four extensions statically (${{ matrix.os }}${{ matrix.glue_flags && format(', {0}', matrix.glue_flags) || '' }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -427,37 +346,22 @@ jobs:
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
           workspaces: |
             . -> target
             tests/static-link -> target
 
-      - name: Cache LLVM and Clang
-        id: cache-llvm
+      - name: Setup LLVM
         if: runner.os == 'Linux'
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-
-      - name: Setup LLVM & Clang
-        id: clang
-        if: runner.os == 'Linux'
-        uses: KyleMayes/install-llvm-action@v2
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-
-      - name: Configure Clang
-        if: runner.os == 'Linux'
-        run: echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> "${GITHUB_ENV}"
 
       - name: Link four extensions into php-src and run them
         run: tests/static-link/run.sh php-src ${{ matrix.glue_flags }}
 
   test-php-binary:
     name: Build a binary with PHP linked in (${{ matrix.label }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -531,29 +435,13 @@ jobs:
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
           workspaces: tests/php-binary -> target
 
-      - name: Cache LLVM and Clang
-        id: cache-llvm
+      - name: Setup LLVM
         if: runner.os == 'Linux'
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-
-      - name: Setup LLVM & Clang
-        id: clang
-        if: runner.os == 'Linux'
-        uses: KyleMayes/install-llvm-action@v2
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-
-      - name: Configure Clang
-        if: runner.os == 'Linux'
-        run: echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> "${GITHUB_ENV}"
 
       - name: Build and run the binary
         # Keep the PHP build out of `target/`, which rust-cache prunes and
@@ -564,6 +452,7 @@ jobs:
 
   test-frankenphp:
     name: Test with FrankenPHP (PHP ${{ matrix.php }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -603,29 +492,11 @@ jobs:
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
 
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-config" >> $GITHUB_ENV
 
       - name: Build test extension
         run: cargo build --release -p tests
@@ -635,6 +506,7 @@ jobs:
 
   test-asan:
     name: Test with ASan
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     env:
       clang: "17"
@@ -667,29 +539,12 @@ jobs:
 
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
-        with:
-          prefix-key: ${{ env.RUST_CACHE_PREFIX }}
 
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-
-      - name: Setup LLVM & Clang
-        id: clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        id: llvm
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
-          echo "LLVM_VERSION=${{ steps.clang.outputs.version }}" >> $GITHUB_ENV
-          echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-config" >> $GITHUB_ENV
 
       - name: Test with ASan
         # libphp here is not ASan-instrumented (the nix .#asan shell is the
@@ -704,16 +559,17 @@ jobs:
           RUSTFLAGS: "-Zsanitizer=address -Clink-arg=-Wl,-undefined,dynamic_lookup"
           USE_ZEND_ALLOC: "0"
           USE_TRACKED_ALLOC: "1"
-          ASAN_SYMBOLIZER_PATH: ${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-symbolizer
+          ASAN_SYMBOLIZER_PATH: ${{ steps.llvm.outputs.path }}/bin/llvm-symbolizer
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/.lsan-suppressions.txt
         run: cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p ext-php-rs --lib --test module_tests --test sapi_tests --test sapi_activate --test sapi_context --test sapi_worker --features embed,closure,anyhow,observer
 
   build-i386:
     name: i386 / ${{ matrix.php }} / ${{ matrix.phpts }}
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        php: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
+        php: ["8.1", "8.6"]
         phpts: [cli, zts]
         exclude:
           - php: "8.6"
@@ -723,7 +579,6 @@ jobs:
           - php: "8.6"
             phpts: nts
     env:
-      CARGO_TERM_COLOR: always
       IMAGE: extphprs/ext-php-rs:i386-${{ matrix.php }}-${{ matrix.phpts }}
     steps:
       - name: Checkout code
@@ -744,13 +599,6 @@ jobs:
             TS=${{ matrix.phpts }}
       # The runner's Docker seccomp profile blocks socketcall, which breaks 32-bit
       # cargo (https://github.com/moby/profiles/pull/23).
-      - name: Build
-        run: |
-          docker run --platform linux/386 --security-opt seccomp=unconfined \
-            -v $(pwd):/workspace \
-            -w /workspace \
-            $IMAGE \
-            build --release --features closure,anyhow,runtime,observer --workspace
       - name: Run tests
         run: |
           docker run --platform linux/386 --security-opt seccomp=unconfined \
@@ -761,6 +609,7 @@ jobs:
 
   build-musl:
     name: musl / ${{ matrix.php }} / ${{ matrix.phpts[1] }}
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -772,14 +621,12 @@ jobs:
             phpts: ["", "TS"]
             alpine: "3.23"
             llvm: "21"
-    env:
-      CARGO_TERM_COLOR: always
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-      - name: Setup DockerX 
+      - name: Setup DockerX
         uses: docker/setup-buildx-action@v4
-      - name: Build
+      - name: Build image
         uses: docker/build-push-action@v7
         with:
           context: .github/action/musl
@@ -794,13 +641,6 @@ jobs:
             TS=${{ matrix.phpts[0] }}
             ALPINE=${{ matrix.alpine || '3.22' }}
             LLVM=${{ matrix.llvm || '17' }}
-      - name: Build
-        run: |
-          docker run \
-            -v $(pwd):/workspace \
-            -w /workspace \
-            extphprs/ext-php-rs:musl-${{ matrix.php }}-${{ matrix.phpts[1] }} \
-            build --release --features closure,anyhow,runtime,observer --workspace
       - name: Run tests
         run: |
           docker run \

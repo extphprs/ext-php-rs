@@ -17,6 +17,7 @@ env:
 jobs:
   benchmarks:
     name: Run Benchmarks
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,21 +40,10 @@ jobs:
           workspaces: |
             benches
             benches/ext
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ env.clang }}
-          key: ubuntu-latest-llvm-${{ env.clang }}
-      - name: Setup LLVM & Clang
-        uses: KyleMayes/install-llvm-action@v2
+      - name: Setup LLVM
+        uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ env.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
-      - name: Configure Clang
-        run: |
-          echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-${{ env.clang }}/lib" >> $GITHUB_ENV
       - uses: taiki-e/install-action@cargo-binstall
       - name: Install cargo-codspeed
         run: cargo binstall --no-confirm cargo-codspeed

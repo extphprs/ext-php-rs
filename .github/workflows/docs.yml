@@ -6,40 +6,16 @@ on:
 jobs:
   docs:
     name: Build and Deploy
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: ["ubuntu-latest"]
-        php: ["8.6"]
-        clang: ["17"]
-        mdbook: ["latest"]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@nightly
-      - name: Cache LLVM and Clang
-        id: cache-llvm
-        uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/llvm-${{ matrix.clang }}
-          key: ${{ matrix.os }}-llvm-${{ matrix.clang }}
-      - name: Setup LLVM & Clang
-        uses: KyleMayes/install-llvm-action@v2
-        with:
-          version: ${{ matrix.clang }}
-          directory: ${{ runner.temp }}/llvm-${{ matrix.clang }}
-          cached: ${{ steps.cache-llvm.outputs.cache-hit }}
       - name: Install mdbook
         uses: peaceiris/actions-mdbook@v2
         with:
-          mdbook-version: ${{ matrix.mdbook }}
+          mdbook-version: latest
       - name: Build guide
         run: mdbook build guide
       - name: Publish docs
