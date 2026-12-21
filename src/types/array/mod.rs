@@ -494,18 +494,6 @@ impl ZendHashTable {
     /// this unwinds with [`out_of_memory`].
     #[inline]
     pub(super) unsafe fn update_raw(&mut self, key: &ArrayKey<'_>, value: *mut Zval) -> *mut Zval {
-        // SAFETY: `find` returns null or a pointer to a live bucket of `self`,
-        // and the exclusive borrow of `self` leaves it unaliased.
-        if let Some(slot) = unsafe { self.find(key).as_mut() }.and_then(Zval::indirect_mut) {
-            let flags = slot.u2;
-            // SAFETY: by this function's precondition `value` points to a live
-            // zval whose value the table takes. The bitwise copy becomes the
-            // only owner, and the caller gives up its copy.
-            let old = std::mem::replace(slot, unsafe { value.read() });
-            slot.u2 = flags;
-            drop(old);
-            return slot;
-        }
         let fallible = fallible_alloc();
         // The string functions take a length, so a key can hold NUL bytes
         // (PHP property mangling).

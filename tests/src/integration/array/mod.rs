@@ -8,7 +8,7 @@ use ext_php_rs::{
     ffi::{HashTable, zend_std_get_properties},
     php_function,
     prelude::ModuleBuilder,
-    types::{ArrayKey, Entry, ZendEmptyArray, ZendHashTable, ZendLong, ZendObject, Zval},
+    types::{ArrayKey, Entry, ZendEmptyArray, ZendHashTable, ZendLong, ZendObject, ZendStr, Zval},
     wrap_function,
 };
 
@@ -266,7 +266,7 @@ pub fn test_array_object_property_lookups(object: &mut ZendObject) -> Vec<Zval> 
     };
     let vacant_b = matches!(properties.entry("b"), Entry::Vacant(_));
     properties.entry("b").or_insert(20).unwrap();
-    properties.insert("c", 30).unwrap();
+    properties.insert(&ZendStr::new("c", false), 30).unwrap();
     vec![
         has_b.into_zval(false).unwrap(),
         get_b.into_zval(false).unwrap(),
