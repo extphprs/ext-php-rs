@@ -25,9 +25,10 @@ where
     type Error = Error;
 
     fn try_from(value: &'a ZendHashTable) -> Result<Self> {
-        let mut map = Self::with_capacity_and_hasher(value.len(), H::default());
+        let iter = value.iter();
+        let mut map = Self::with_capacity_and_hasher(iter.len(), H::default());
 
-        for (key, val) in value {
+        for (key, val) in iter {
             map.insert(
                 key.try_into()?,
                 V::from_zval(val).ok_or_else(|| Error::ZvalConversion(val.get_type()))?,
@@ -92,9 +93,10 @@ where
     type Error = Error;
 
     fn try_from(value: &'a ZendHashTable) -> Result<Self> {
-        let mut map = Self::with_capacity_and_hasher(value.len(), H::default());
+        let iter = value.iter();
+        let mut map = Self::with_capacity_and_hasher(iter.len(), H::default());
 
-        for (key, val) in value {
+        for (key, val) in iter {
             map.insert(
                 key,
                 V::from_zval(val).ok_or_else(|| Error::ZvalConversion(val.get_type()))?,
