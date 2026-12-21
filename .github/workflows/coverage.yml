@@ -38,8 +38,6 @@ jobs:
         uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
-      - name: Install Cargo expand
-        uses: dtolnay/install@cargo-expand
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
       - name: Run tests

@@ -20,7 +20,6 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --de
 ENV PATH="/root/.cargo/bin:${PATH}"
 
 RUN rustup target add x86_64-unknown-linux-musl
-RUN cargo install cargo-expand --locked
 
 ENV PHP=/usr/local/bin/php
 ENV PHP_CONFIG=/usr/local/bin/php-config

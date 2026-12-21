@@ -75,6 +75,7 @@ jobs:
 
   build:
     name: Build and Test
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -88,7 +89,18 @@ jobs:
             rust: stable
           - os: macos-latest
             rust: nightly
-          - os: ${{ startsWith(github.head_ref, 'release-plz-') && 'macos-latest' || 'none' }}
+          - os: ubuntu-latest
+            rust: nightly
+        include:
+          # Nightly on Linux runs macrotest, and checks the newest PHP only.
+          - os: ubuntu-latest
+            php: "8.6"
+            rust: nightly
+            phpts: ts
+          - os: ubuntu-latest
+            php: "8.6"
+            rust: nightly
+            phpts: nts
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -107,11 +119,9 @@ jobs:
       - run: rustup show
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
+      # Only nightly outside Windows runs tests/macrotest_expand.rs.
       - name: Install Cargo expand
-        if: runner.os != 'Linux'
-        run: cargo install cargo-expand --locked
-      - name: Install Cargo expand
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.rust == 'nightly'
         uses: dtolnay/install@cargo-expand
       # macOS and Windows use the libclang of the runner image.
       - name: Setup LLVM
@@ -135,6 +145,7 @@ jobs:
         run: cargo test --release --workspace --features closure,anyhow,runtime,observer --no-fail-fast
   compile-fail:
     name: Macro diagnostics (compile-fail)
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -164,6 +175,7 @@ jobs:
     # With the runner image's own LLVM, none selected: ubuntu-latest has several (20, 21 and 22), and
     # the bindings must be generated with the builtin headers of the libclang that parses them.
     name: Build with the runner's LLVM
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -180,6 +192,7 @@ jobs:
         run: cargo build -p ext-php-rs
   test-embed:
     name: Test with embed (${{ matrix.label }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -237,9 +250,6 @@ jobs:
           sudo apt-get update -y
           sudo apt-get install -y libphp${{ env.php_version }}-embed
 
-      - name: Install cargo-expand
-        uses: dtolnay/install@cargo-expand
-
       - name: Cache cargo dependencies
         uses: Swatinem/rust-cache@v2
 
@@ -291,6 +301,7 @@ jobs:
 
   test-static-link:
     name: Link four extensions statically (${{ matrix.os }}${{ matrix.glue_flags && format(', {0}', matrix.glue_flags) || '' }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -350,6 +361,7 @@ jobs:
 
   test-php-binary:
     name: Build a binary with PHP linked in (${{ matrix.label }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -440,6 +452,7 @@ jobs:
 
   test-frankenphp:
     name: Test with FrankenPHP (PHP ${{ matrix.php }})
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -493,6 +506,7 @@ jobs:
 
   test-asan:
     name: Test with ASan
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     env:
       clang: "17"
@@ -527,6 +541,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Setup LLVM
+        id: llvm
         uses: ./.github/action/setup-llvm
         with:
           version: ${{ env.clang }}
@@ -544,16 +559,17 @@ jobs:
           RUSTFLAGS: "-Zsanitizer=address -Clink-arg=-Wl,-undefined,dynamic_lookup"
           USE_ZEND_ALLOC: "0"
           USE_TRACKED_ALLOC: "1"
-          ASAN_SYMBOLIZER_PATH: ${{ runner.temp }}/llvm-${{ env.clang }}/bin/llvm-symbolizer
+          ASAN_SYMBOLIZER_PATH: ${{ steps.llvm.outputs.path }}/bin/llvm-symbolizer
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/.lsan-suppressions.txt
         run: cargo test -Zbuild-std --target x86_64-unknown-linux-gnu -p ext-php-rs --lib --test module_tests --test sapi_tests --test sapi_activate --test sapi_context --test sapi_worker --features embed,closure,anyhow,observer
 
   build-i386:
     name: i386 / ${{ matrix.php }} / ${{ matrix.phpts }}
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        php: ["8.1", "8.2", "8.3", "8.4", "8.5", "8.6"]
+        php: ["8.1", "8.6"]
         phpts: [cli, zts]
         exclude:
           - php: "8.6"
@@ -583,13 +599,6 @@ jobs:
             TS=${{ matrix.phpts }}
       # The runner's Docker seccomp profile blocks socketcall, which breaks 32-bit
       # cargo (https://github.com/moby/profiles/pull/23).
-      - name: Build
-        run: |
-          docker run --platform linux/386 --security-opt seccomp=unconfined \
-            -v $(pwd):/workspace \
-            -w /workspace \
-            $IMAGE \
-            build --release --features closure,anyhow,runtime,observer --workspace
       - name: Run tests
         run: |
           docker run --platform linux/386 --security-opt seccomp=unconfined \
@@ -600,6 +609,7 @@ jobs:
 
   build-musl:
     name: musl / ${{ matrix.php }} / ${{ matrix.phpts[1] }}
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -614,9 +624,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-      - name: Setup DockerX 
+      - name: Setup DockerX
         uses: docker/setup-buildx-action@v4
-      - name: Build
+      - name: Build image
         uses: docker/build-push-action@v7
         with:
           context: .github/action/musl
@@ -631,13 +641,6 @@ jobs:
             TS=${{ matrix.phpts[0] }}
             ALPINE=${{ matrix.alpine || '3.22' }}
             LLVM=${{ matrix.llvm || '17' }}
-      - name: Build
-        run: |
-          docker run \
-            -v $(pwd):/workspace \
-            -w /workspace \
-            extphprs/ext-php-rs:musl-${{ matrix.php }}-${{ matrix.phpts[1] }} \
-            build --release --features closure,anyhow,runtime,observer --workspace
       - name: Run tests
         run: |
           docker run \

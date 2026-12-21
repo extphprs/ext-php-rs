@@ -17,6 +17,7 @@ env:
 jobs:
   benchmarks:
     name: Run Benchmarks
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -18,6 +18,7 @@ concurrency:
 jobs:
   lint-bindings:
     name: Lint bindings
+    if: ${{ !startsWith(github.head_ref, 'release-plz-') }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

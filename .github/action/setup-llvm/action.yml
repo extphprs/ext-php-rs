@@ -1,28 +1,47 @@
 name: Setup LLVM
-description: Install a cached LLVM and point bindgen at its libclang.
+description: Point bindgen at an LLVM, the runner's own when it has this version, a cached download otherwise.
 inputs:
   version:
     description: LLVM major version.
     required: true
+outputs:
+  path:
+    description: Root of the LLVM install.
+    value: ${{ steps.find.outputs.path }}
 runs:
   using: composite
   steps:
+    - name: Find LLVM on the runner
+      id: find
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        dir="/usr/lib/llvm-${VERSION}"
+        if [ -x "${dir}/bin/clang" ] && compgen -G "${dir}/lib/libclang-${VERSION}.so*" > /dev/null; then
+          echo "path=${dir}" >> "${GITHUB_OUTPUT}"
+        else
+          echo "path=${RUNNER_TEMP}/llvm-${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "download=true" >> "${GITHUB_OUTPUT}"
+        fi
     - name: Cache LLVM and Clang
       id: cache
+      if: steps.find.outputs.download == 'true'
       uses: actions/cache@v6
       with:
-        path: ${{ runner.temp }}/llvm-${{ inputs.version }}
+        path: ${{ steps.find.outputs.path }}
         key: ${{ runner.os }}-${{ runner.arch }}-llvm-${{ inputs.version }}
     - name: Install LLVM and Clang
+      if: steps.find.outputs.download == 'true'
       uses: KyleMayes/install-llvm-action@v2
       with:
         version: ${{ inputs.version }}
-        directory: ${{ runner.temp }}/llvm-${{ inputs.version }}
+        directory: ${{ steps.find.outputs.path }}
         cached: ${{ steps.cache.outputs.cache-hit }}
     - name: Configure Clang
       shell: bash
       env:
-        LLVM_DIR: ${{ runner.temp }}/llvm-${{ inputs.version }}
+        LLVM_DIR: ${{ steps.find.outputs.path }}
       run: |
         echo "LIBCLANG_PATH=${LLVM_DIR}/lib" >> "${GITHUB_ENV}"
-        echo "LLVM_CONFIG_PATH=${LLVM_DIR}/bin/llvm-config" >> "${GITHUB_ENV}"
+        echo "CLANG_PATH=${LLVM_DIR}/bin/clang" >> "${GITHUB_ENV}"
