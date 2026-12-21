@@ -188,6 +188,7 @@ bind! {
     GC_FLAGS_MASK,
     GC_FLAGS_SHIFT,
     GC_IMMUTABLE,
+    HASH_FLAG_PACKED,
     HT_MIN_SIZE,
     IS_ARRAY,
     IS_ARRAY_EX,

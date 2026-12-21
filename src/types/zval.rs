@@ -17,7 +17,7 @@ use crate::{
     ffi::{
         _zval_struct__bindgen_ty_1, _zval_struct__bindgen_ty_2, GC_IMMUTABLE, IS_ARRAY,
         IS_CONSTANT_AST, IS_DOUBLE, IS_FALSE, IS_INDIRECT, IS_LONG, IS_NULL, IS_OBJECT, IS_PTR,
-        IS_REFERENCE, IS_RESOURCE, IS_STRING, IS_TRUE, ext_php_rs_zend_string_release,
+        IS_REFERENCE, IS_RESOURCE, IS_STRING, IS_TRUE, IS_UNDEF, ext_php_rs_zend_string_release,
         zend_array_dup, zend_is_callable, zend_is_identical, zend_is_iterable, zend_is_true,
         zend_resource, zend_value, zval, zval_ptr_dtor,
     },
@@ -366,6 +366,7 @@ impl Zval {
     }
 
     /// Returns the value of the zval if it is an internal indirect reference.
+    #[inline]
     #[must_use]
     pub fn indirect(&self) -> Option<&Zval> {
         if self.is_indirect() {
@@ -567,6 +568,12 @@ impl Zval {
     #[must_use]
     pub fn is_indirect(&self) -> bool {
         self.has_type(IS_INDIRECT)
+    }
+
+    /// Returns true if the zval is undefined, as a removed slot of an array is.
+    #[inline]
+    pub(crate) fn is_undef(&self) -> bool {
+        self.has_type(IS_UNDEF)
     }
 
     /// Returns true if the zval is callable, false otherwise.

@@ -1,31 +1,70 @@
-use cfg_if::cfg_if;
-use std::{
-    convert::TryInto,
-    iter::{DoubleEndedIterator, ExactSizeIterator, Iterator},
-    ptr,
-};
+use std::iter::{DoubleEndedIterator, ExactSizeIterator, Iterator};
+#[cfg(php82)]
+use std::ptr;
 
 use super::{ArrayKey, ZendHashTable};
 use crate::boxed::ZBox;
 use crate::{
-    ffi::{
-        HashPosition, zend_hash_get_current_data_ex, zend_hash_get_current_key_type_ex,
-        zend_hash_get_current_key_zval_ex, zend_hash_internal_pointer_end_ex,
-        zend_hash_move_backwards_ex, zend_hash_move_forward_ex,
-    },
-    types::{ZendLong, Zval},
+    ffi::{Bucket, GC_IMMUTABLE, zend_ulong},
+    types::{ZendStr, Zval},
 };
 
-#[cfg(php85)]
-use crate::ffi::zend_hash_key_type_HASH_KEY_NON_EXISTENT;
-
 /// Immutable iterator upon a reference to a hashtable.
+///
+/// It walks the slots of the table from both ends and skips the holes that
+/// removed elements leave.
 pub struct Iter<'a> {
     ht: &'a ZendHashTable,
-    current_num: ZendLong,
-    end_num: ZendLong,
-    pos: HashPosition,
-    end_pos: HashPosition,
+    front: u32,
+    back: u32,
+    remaining: usize,
+}
+
+/// A live slot of a table borrowed for `'a`.
+struct Slot<'a> {
+    h: zend_ulong,
+    // Safety invariant: `key` is null, or points to a live `zend_string` that
+    // the table holds a reference to for `'a`.
+    key: *mut ZendStr,
+    value: &'a Zval,
+}
+
+impl<'a> Slot<'a> {
+    #[inline]
+    fn key(&self) -> ArrayKey<'a> {
+        if self.key.is_null() {
+            return ArrayKey::Long(self.h.cast_signed());
+        }
+        // SAFETY: `key` is non-null, so by its invariant it points to a live,
+        // aligned `zend_string` that the table keeps alive for `'a`.
+        ArrayKey::ZendString(unsafe { &*self.key })
+    }
+
+    fn key_zval(&self) -> Zval {
+        let mut zv = Zval::new();
+        if self.key.is_null() {
+            zv.set_long(self.h.cast_signed());
+            return zv;
+        }
+        // SAFETY: `key` is non-null, so by its invariant it points to a live,
+        // aligned `zend_string`, and `gc.u.type_info` (the only field of the
+        // `u` union) and `gc.refcount` are in bounds. As `ZVAL_STR_COPY` does,
+        // a string without `GC_IMMUTABLE` gets one more reference, and an
+        // immutable string is never released. So the `ZBox` owns one
+        // reference, which `set_zend_string` moves into `zv`.
+        unsafe {
+            if (*self.key).gc.u.type_info & GC_IMMUTABLE == 0 {
+                (*self.key).gc.refcount += 1;
+            }
+            zv.set_zend_string(ZBox::from_raw(self.key));
+        }
+        zv
+    }
+
+    #[inline]
+    fn live(self) -> Option<Self> {
+        super::live(self.value).map(|value| Slot { value, ..self })
+    }
 }
 
 impl<'a> Iter<'a> {
@@ -34,109 +73,107 @@ impl<'a> Iter<'a> {
     /// # Parameters
     ///
     /// * `ht` - The hashtable to iterate.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the hashtable length exceeds `ZendLong::MAX`.
+    #[inline]
     #[must_use]
-    #[expect(
-        clippy::expect_used,
-        reason = "a hash table cannot hold more than ZendLong::MAX elements"
-    )]
     pub fn new(ht: &'a ZendHashTable) -> Self {
-        let end_num: ZendLong = ht
-            .len()
-            .try_into()
-            .expect("Integer overflow in hashtable length");
-        let mut end_pos = 0;
-        unsafe {
-            zend_hash_internal_pointer_end_ex(ptr::from_ref(ht).cast_mut(), &raw mut end_pos);
-        }
-
         Self {
             ht,
-            current_num: 0,
-            end_num,
-            pos: 0,
-            end_pos,
+            front: 0,
+            back: ht.nNumUsed,
+            remaining: ht.len(),
         }
     }
 
-    /// Advances the iterator and returns the next key-value pair as raw Zvals.
+    /// Advances the iterator and returns the next key-value pair, with the key
+    /// as an owned [`Zval`].
+    ///
+    /// A string key holds its own reference to the key string of the table,
+    /// so dropping the key [`Zval`] releases only that reference.
     ///
     /// Returns `None` when iteration is finished.
     pub fn next_zval(&mut self) -> Option<(Zval, &'a Zval)> {
-        if self.current_num >= self.end_num {
-            return None;
-        }
-
-        let key_type = unsafe {
-            zend_hash_get_current_key_type_ex(ptr::from_ref(self.ht).cast_mut(), &raw mut self.pos)
-        };
-
-        // Key type `1` is string (HASH_KEY_IS_STRING)
-        // Key type `2` is long (HASH_KEY_IS_LONG)
-        // Key type `3` is null/non-existent (HASH_KEY_NON_EXISTENT)
-        // Pre-PHP 8.5 returns int, PHP 8.5+ returns enum u32
-        cfg_if! {
-            if #[cfg(php85)] {
-                if key_type == zend_hash_key_type_HASH_KEY_NON_EXISTENT {
-                    return None;
-                }
-            } else {
-                // Pre-PHP 8.5: function returns signed int (i32)
-                // Check for -1 (defensive) and 3 (HASH_KEY_NON_EXISTENT)
-                if key_type == -1 || key_type == 3 {
-                    return None;
-                }
-            }
-        }
-
-        let mut key = Zval::new();
-
-        unsafe {
-            zend_hash_get_current_key_zval_ex(
-                ptr::from_ref(self.ht).cast_mut(),
-                (&raw const key).cast_mut(),
-                &raw mut self.pos,
-            );
-        }
-        let value = unsafe {
-            let val_ptr =
-                zend_hash_get_current_data_ex(ptr::from_ref(self.ht).cast_mut(), &raw mut self.pos);
-
-            if val_ptr.is_null() {
-                return None;
-            }
-
-            &*val_ptr
-        };
-
-        if !key.is_long() && !key.is_string() {
-            key.set_long(self.current_num);
-        }
-
-        unsafe { zend_hash_move_forward_ex(ptr::from_ref(self.ht).cast_mut(), &raw mut self.pos) };
-        self.current_num += 1;
-
-        Some((key, value))
+        self.next_slot().map(|slot| (slot.key_zval(), slot.value))
     }
 
-    /// # Safety
-    ///
-    /// `key` must be filled by `zend_hash_get_current_key_zval_ex` from the
-    /// iterated table, so a string key is the bucket's own `zend_string`,
-    /// which the table keeps alive for `'a`.
-    unsafe fn array_key(key: &Zval) -> Option<ArrayKey<'a>> {
-        if let Some(index) = key.long() {
-            return Some(ArrayKey::Long(index));
+    /// Reads slot `idx` as `ZEND_HASH_FOREACH(ht, 1)` does. Returns `None` for
+    /// a hole, and for an index at or past `nNumUsed`.
+    #[inline]
+    fn slot(&self, idx: u32) -> Option<Slot<'a>> {
+        let ht: &'a ZendHashTable = self.ht;
+        if idx >= ht.nNumUsed {
+            return None;
         }
-        let key = key.zend_str()?;
-        Some(match key.as_str() {
-            Ok(key) => ArrayKey::String(key.to_owned()),
-            // SAFETY: the caller guarantees the table owns this string for `'a`.
-            Err(_) => ArrayKey::ZendString(unsafe { &*ptr::from_ref(key) }),
-        })
+        let i = idx as usize;
+
+        #[cfg(php82)]
+        if ht.is_packed() {
+            // SAFETY: on PHP 8.2+, a packed table stores an array of zvals at
+            // `arPacked`, and every view of the union is a pointer
+            // (https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend_types.h#L407-L411).
+            // Bounds, initialization and lifetime hold as for the bucket read
+            // below.
+            let value: &'a Zval = unsafe { &*ht.__bindgen_anon_1.arPacked.add(i) };
+            return Slot {
+                h: zend_ulong::from(idx),
+                key: ptr::null_mut(),
+                value,
+            }
+            .live();
+        }
+
+        #[cfg(php82)]
+        // SAFETY: `u.flags` says the table is not packed, so the union holds
+        // `arData`, and every view of it is a pointer.
+        let buckets = unsafe { ht.__bindgen_anon_1.arData };
+        #[cfg(not(php82))]
+        let buckets = ht.arData;
+
+        // SAFETY: `buckets` points to the bucket array of the table. On PHP
+        // 8.1 every table uses buckets, and a packed bucket has a null key and
+        // `h == idx`
+        // (https://github.com/php/php-src/blob/381ba9f5d0e/Zend/zend_types.h#L361-L381).
+        // The block holds `nTableSize` slots and `i < nNumUsed <= nTableSize`,
+        // so `add(i)` stays in it. Zend initializes the slots `0..nNumUsed` and
+        // marks a removed one `IS_UNDEF`
+        // (https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend_hash.h#L1087-L1111).
+        // `ht` is borrowed for `'a`, so Zend does not change or free the block
+        // or the key strings for `'a`. A bucket key is null or a `zend_string`
+        // that the table holds a reference to, which is the `Slot::key`
+        // invariant.
+        let bucket: &'a Bucket = unsafe { &*buckets.add(i) };
+        Slot {
+            h: bucket.h,
+            key: bucket.key,
+            value: &bucket.val,
+        }
+        .live()
+    }
+
+    #[inline]
+    fn next_slot(&mut self) -> Option<Slot<'a>> {
+        let end = self.back.min(self.ht.nNumUsed);
+        while self.front < end {
+            let idx = self.front;
+            self.front += 1;
+            if let Some(slot) = self.slot(idx) {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn next_back_slot(&mut self) -> Option<Slot<'a>> {
+        self.back = self.back.min(self.ht.nNumUsed);
+        while self.front < self.back {
+            self.back -= 1;
+            if let Some(slot) = self.slot(self.back) {
+                self.remaining = self.remaining.saturating_sub(1);
+                return Some(slot);
+            }
+        }
+        None
     }
 }
 
@@ -170,85 +207,29 @@ impl<'a> IntoIterator for &'a ZendHashTable {
 impl<'a> Iterator for Iter<'a> {
     type Item = (ArrayKey<'a>, &'a Zval);
 
-    #[expect(
-        clippy::expect_used,
-        reason = "next_zval only yields long or string keys"
-    )]
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let (key, value) = self.next_zval()?;
-        // SAFETY: `next_zval` reads `key` from `self.ht`.
-        let key = unsafe { Self::array_key(&key) }.expect("Invalid array key!");
-        Some((key, value))
+        self.next_slot().map(|slot| (slot.key(), slot.value))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = usize::try_from(self.end_num - self.current_num).unwrap_or(0);
-        (remaining, Some(remaining))
+        (self.remaining, Some(self.remaining))
     }
 
     fn count(self) -> usize
     where
         Self: Sized,
     {
-        self.len()
+        self.remaining
     }
 }
 
 impl ExactSizeIterator for Iter<'_> {}
 
 impl DoubleEndedIterator for Iter<'_> {
+    #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        if self.end_num <= self.current_num {
-            return None;
-        }
-
-        let key_type = unsafe {
-            zend_hash_get_current_key_type_ex(
-                ptr::from_ref(self.ht).cast_mut(),
-                &raw mut self.end_pos,
-            )
-        };
-
-        cfg_if! {
-            if #[cfg(php85)] {
-                if key_type == zend_hash_key_type_HASH_KEY_NON_EXISTENT {
-                    return None;
-                }
-            } else {
-                // Pre-PHP 8.5: function returns signed int (i32)
-                // Check for -1 (defensive) and 3 (HASH_KEY_NON_EXISTENT)
-                if key_type == -1 || key_type == 3 {
-                    return None;
-                }
-            }
-        }
-
-        let key = Zval::new();
-
-        unsafe {
-            zend_hash_get_current_key_zval_ex(
-                ptr::from_ref(self.ht).cast_mut(),
-                (&raw const key).cast_mut(),
-                &raw mut self.end_pos,
-            );
-        }
-        let value = unsafe {
-            zend_hash_get_current_data_ex(ptr::from_ref(self.ht).cast_mut(), &raw mut self.end_pos)
-                .as_ref()
-        }?;
-
-        // SAFETY: `key` was read from `self.ht` at `end_pos`.
-        let key = match unsafe { Self::array_key(&key) } {
-            Some(key) => key,
-            None => ArrayKey::Long(self.end_num),
-        };
-
-        unsafe {
-            zend_hash_move_backwards_ex(ptr::from_ref(self.ht).cast_mut(), &raw mut self.end_pos)
-        };
-        self.end_num -= 1;
-
-        Some((key, value))
+        self.next_back_slot().map(|slot| (slot.key(), slot.value))
     }
 }
 
@@ -271,8 +252,9 @@ impl<'a> Values<'a> {
 impl<'a> Iterator for Values<'a> {
     type Item = &'a Zval;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        self.0.next().map(|(_, zval)| zval)
+        self.0.next_slot().map(|slot| slot.value)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -290,8 +272,53 @@ impl<'a> Iterator for Values<'a> {
 impl ExactSizeIterator for Values<'_> {}
 
 impl DoubleEndedIterator for Values<'_> {
+    #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back().map(|(_, zval)| zval)
+        self.0.next_back_slot().map(|slot| slot.value)
+    }
+}
+
+/// Immutable iterator over the keys of a hashtable.
+pub struct Keys<'a>(Iter<'a>);
+
+impl<'a> Keys<'a> {
+    /// Creates a new iterator over the keys of a hashtable.
+    ///
+    /// # Parameters
+    ///
+    /// * `ht` - The hashtable to iterate.
+    #[must_use]
+    pub fn new(ht: &'a ZendHashTable) -> Self {
+        Self(Iter::new(ht))
+    }
+}
+
+impl<'a> Iterator for Keys<'a> {
+    type Item = ArrayKey<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next_slot().map(|slot| slot.key())
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+
+    fn count(self) -> usize
+    where
+        Self: Sized,
+    {
+        self.0.count()
+    }
+}
+
+impl ExactSizeIterator for Keys<'_> {}
+
+impl DoubleEndedIterator for Keys<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back_slot().map(|slot| slot.key())
     }
 }
 

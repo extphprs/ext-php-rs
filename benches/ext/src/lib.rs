@@ -13,7 +13,7 @@ use ext_php_rs::{
     binary_slice::BinarySlice,
     boxed::ZBox,
     prelude::*,
-    types::{ZendHashTable, ZendStr},
+    types::{ArrayKey, ZendHashTable, ZendStr, Zval},
     zend::{OutputHandlerFlags, start_output_handler},
 };
 
@@ -145,6 +145,24 @@ pub fn bench_array_with_interned_keys(n: u64) -> ZBox<ZendHashTable> {
     array
 }
 
+#[php_function]
+pub fn bench_array_values_sum(array: &ZendHashTable) -> i64 {
+    array.values().filter_map(Zval::long).sum()
+}
+
+#[php_function]
+pub fn bench_array_iter_key_len(array: &ZendHashTable) -> usize {
+    array
+        .iter()
+        .map(|(key, _)| match key {
+            ArrayKey::Long(_) => 1,
+            ArrayKey::String(s) => s.len(),
+            ArrayKey::Str(s) => s.len(),
+            ArrayKey::ZendString(s) => s.len(),
+        })
+        .sum()
+}
+
 #[derive(Default)]
 struct InternedKeys {
     key0: Option<ZBox<ZendStr>>,
@@ -178,6 +196,8 @@ pub fn build_module(module: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(bench_array_with_str_ref_keys))
         .function(wrap_function!(bench_array_with_interned_keys))
         .function(wrap_function!(bench_binary_slice_sum))
+        .function(wrap_function!(bench_array_values_sum))
+        .function(wrap_function!(bench_array_iter_key_len))
         .class::<BenchClass>()
         .class::<BenchProps>()
         .globals(&INTERNED_KEYS)

@@ -43,7 +43,6 @@ where
         let name = obj
             .get_properties()?
             .get("name")
-            .and_then(Zval::indirect)
             .and_then(Zval::str)
             .ok_or_else(|| Error::InvalidProperty {
                 property: "name".to_string(),

@@ -27,12 +27,7 @@
 
 use super::{ArrayKey, ZendHashTable};
 use crate::error::Error;
-use crate::{
-    convert::IntoZval,
-    error::Result,
-    ffi::{zend_hash_find, zend_hash_index_find, zend_hash_str_find, zend_ulong},
-    types::Zval,
-};
+use crate::{convert::IntoZval, error::Result, types::Zval};
 
 /// A view into a single entry in a [`ZendHashTable`], which may either be vacant or
 /// occupied.
@@ -313,21 +308,7 @@ impl<'a, 'k> OccupiedEntry<'a, 'k> {
     /// ```
     #[must_use]
     pub fn get(&self) -> Option<&Zval> {
-        match &self.key {
-            ArrayKey::Long(index) => unsafe {
-                #[allow(clippy::cast_sign_loss)]
-                zend_hash_index_find(self.ht, *index as zend_ulong).as_ref()
-            },
-            ArrayKey::String(key) => unsafe {
-                zend_hash_str_find(self.ht, key.as_ptr().cast(), key.len()).as_ref()
-            },
-            ArrayKey::Str(key) => unsafe {
-                zend_hash_str_find(self.ht, key.as_ptr().cast(), key.len()).as_ref()
-            },
-            ArrayKey::ZendString(key) => unsafe {
-                zend_hash_find(self.ht, key.as_ptr().cast_mut()).as_ref()
-            },
-        }
+        self.ht.get_key(&self.key)
     }
 
     /// Gets a mutable reference to the value in the entry.
@@ -358,7 +339,7 @@ impl<'a, 'k> OccupiedEntry<'a, 'k> {
     /// }
     /// ```
     pub fn get_mut(&mut self) -> Option<&mut Zval> {
-        get_value_mut(&self.key, self.ht)
+        self.ht.get_key_mut(&self.key)
     }
 
     /// Converts the entry into a mutable reference to the value.
@@ -391,7 +372,7 @@ impl<'a, 'k> OccupiedEntry<'a, 'k> {
     /// ```
     #[must_use]
     pub fn into_mut(self) -> Option<&'a mut Zval> {
-        get_value_mut(&self.key, self.ht)
+        self.ht.get_key_mut(&self.key)
     }
 
     /// Sets the value of the entry, returning the old value.
@@ -571,26 +552,6 @@ impl<'a, 'k> VacantEntry<'a, 'k> {
     /// ```
     pub fn insert<V: IntoZval>(self, value: V) -> Result<&'a mut Zval> {
         insert_value(&self.key, self.ht, value)
-    }
-}
-
-/// Helper function to get a mutable value from the hashtable by key.
-#[inline]
-fn get_value_mut<'a>(key: &ArrayKey<'_>, ht: &'a mut ZendHashTable) -> Option<&'a mut Zval> {
-    match key {
-        ArrayKey::Long(index) => unsafe {
-            #[allow(clippy::cast_sign_loss)]
-            zend_hash_index_find(ht, *index as zend_ulong).as_mut()
-        },
-        ArrayKey::String(key) => unsafe {
-            zend_hash_str_find(ht, key.as_ptr().cast(), key.len()).as_mut()
-        },
-        ArrayKey::Str(key) => unsafe {
-            zend_hash_str_find(ht, key.as_ptr().cast(), key.len()).as_mut()
-        },
-        ArrayKey::ZendString(key) => unsafe {
-            zend_hash_find(ht, key.as_ptr().cast_mut()).as_mut()
-        },
     }
 }
 

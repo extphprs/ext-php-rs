@@ -140,6 +140,8 @@ For `i64` keys, string keys are only accepted if PHP would treat them as integer
 keys, e.g. `"42"` or `"-1"` but not `"+1"` or `"01"`.
 
 If you need to accept both string and integer keys, use `ArrayKey` as the key type.
+An integer key then comes as `ArrayKey::Long`, and a string key as
+`ArrayKey::ZendString`.
 
 ### Rust example
 

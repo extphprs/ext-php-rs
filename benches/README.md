@@ -35,6 +35,8 @@ Each script in `benches/` calls the extension `<count>` times:
 | `property_dump.php` | `var_dump` of an object with Rust properties |
 | `array_str_ref_keys.php` | Array insert with `&str` keys |
 | `array_interned_keys.php` | Array insert with interned keys |
+| `array_iter_values.php` | `values()` over a packed list of 1000 integers |
+| `array_iter_string_keys.php` | `iter()` over 1000 string keys |
 
 ## Running locally
 

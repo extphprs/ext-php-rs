@@ -19,9 +19,10 @@ where
     type Error = Error;
 
     fn try_from(value: &'a ZendHashTable) -> Result<Self> {
-        let mut hm = Self::with_capacity_and_hasher(value.len(), H::default());
+        let iter = value.iter();
+        let mut hm = Self::with_capacity_and_hasher(iter.len(), H::default());
 
-        for (key, val) in value {
+        for (key, val) in iter {
             hm.insert(
                 key.try_into()?,
                 V::from_zval(val).ok_or_else(|| Error::ZvalConversion(val.get_type()))?,

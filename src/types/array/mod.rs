@@ -31,7 +31,7 @@ mod iterators;
 
 pub use array_key::ArrayKey;
 pub use entry::{Entry, OccupiedEntry, VacantEntry};
-pub use iterators::{Iter, Values};
+pub use iterators::{Iter, Keys, Values};
 
 /// A PHP hashtable.
 ///
@@ -58,18 +58,23 @@ pub use iterators::{Iter, Values};
 /// ```
 pub type ZendHashTable = crate::ffi::HashTable;
 
+fn live(bucket: &Zval) -> Option<&Zval> {
+    let value = bucket.indirect().unwrap_or(bucket);
+    (!value.is_undef()).then_some(value)
+}
+
+fn live_mut(bucket: &mut Zval) -> Option<&mut Zval> {
+    let value = if bucket.is_indirect() {
+        bucket.indirect_mut()?
+    } else {
+        bucket
+    };
+    (!value.is_undef()).then_some(value)
+}
+
 // Clippy complains about there being no `is_empty` function when implementing
 // on the alias `ZendStr` :( <https://github.com/rust-lang/rust-clippy/issues/7702>
 #[allow(clippy::len_without_is_empty)]
-/// Copies the value a bucket holds, so it survives the bucket's removal.
-///
-/// A symbol table stores `IS_INDIRECT` zvals pointing at compiled-variable slots;
-/// those are engine-internal and never valid as a returned value, so the copy
-/// is taken from the slot they point to.
-fn removed_value(bucket: &Zval) -> Zval {
-    bucket.indirect().unwrap_or(bucket).shallow_clone()
-}
-
 impl ZendHashTable {
     /// Creates a new, empty, PHP hashtable, returned inside a [`ZBox`].
     ///
@@ -204,21 +209,38 @@ impl ZendHashTable {
     where
         K: Into<ArrayKey<'a>>,
     {
-        match key.into() {
-            ArrayKey::Long(index) => unsafe {
+        self.get_key(&key.into())
+    }
+
+    fn find(&self, key: &ArrayKey<'_>) -> *mut Zval {
+        // SAFETY: `self` is a live table. Each string pointer and length
+        // describe the bytes of `key`, which outlives the call, and the lookups
+        // keep no pointer to the key. The table is only read.
+        unsafe {
+            match key {
                 #[allow(clippy::cast_sign_loss)]
-                zend_hash_index_find(self, index as zend_ulong).as_ref()
-            },
-            ArrayKey::String(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_ref()
-            },
-            ArrayKey::Str(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_ref()
-            },
-            ArrayKey::ZendString(key) => unsafe {
-                zend_hash_find(self, key.as_ptr().cast_mut()).as_ref()
-            },
+                ArrayKey::Long(index) => zend_hash_index_find(self, *index as zend_ulong),
+                ArrayKey::String(key) => {
+                    zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _)
+                }
+                ArrayKey::Str(key) => zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _),
+                ArrayKey::ZendString(key) => zend_hash_find(self, key.as_ptr().cast_mut()),
+            }
         }
+    }
+
+    fn get_key(&self, key: &ArrayKey<'_>) -> Option<&Zval> {
+        // SAFETY: `find` returns null or a pointer to a live bucket of `self`.
+        // Buckets only move when the table changes, which the shared borrow of
+        // `self` rules out for the returned lifetime.
+        unsafe { self.find(key).as_ref() }.and_then(live)
+    }
+
+    fn get_key_mut(&mut self, key: &ArrayKey<'_>) -> Option<&mut Zval> {
+        // SAFETY: `find` returns null or a pointer to a live bucket of `self`.
+        // The exclusive borrow of `self` keeps the table unchanged and the
+        // bucket unaliased for the returned lifetime.
+        unsafe { self.find(key).as_mut() }.and_then(live_mut)
     }
 
     /// Attempts to retrieve a mutable reference to a value in the hash table
@@ -267,21 +289,7 @@ impl ZendHashTable {
     where
         K: Into<ArrayKey<'a>>,
     {
-        match key.into() {
-            ArrayKey::Long(index) => unsafe {
-                #[allow(clippy::cast_sign_loss)]
-                zend_hash_index_find(self, index as zend_ulong).as_mut()
-            },
-            ArrayKey::String(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_mut()
-            },
-            ArrayKey::Str(key) => unsafe {
-                zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).as_mut()
-            },
-            ArrayKey::ZendString(key) => unsafe {
-                zend_hash_find(self, key.as_ptr().cast_mut()).as_mut()
-            },
-        }
+        self.get_key_mut(&key.into())
     }
 
     /// Attempts to retrieve a value from the hash table with an index.
@@ -308,10 +316,7 @@ impl ZendHashTable {
     /// ```
     #[must_use]
     pub fn get_index(&self, key: ZendLong) -> Option<&Zval> {
-        #[allow(clippy::cast_sign_loss)]
-        unsafe {
-            zend_hash_index_find(self, key as zend_ulong).as_ref()
-        }
+        self.get_key(&ArrayKey::Long(key))
     }
 
     /// Attempts to retrieve a mutable reference to a value in the hash table
@@ -357,10 +362,7 @@ impl ZendHashTable {
     /// ```
     #[must_use]
     pub fn get_index_mut(&mut self, key: ZendLong) -> Option<&mut Zval> {
-        unsafe {
-            #[allow(clippy::cast_sign_loss)]
-            zend_hash_index_find(self, key as zend_ulong).as_mut()
-        }
+        self.get_key_mut(&ArrayKey::Long(key))
     }
 
     /// Attempts to remove a value from the hash table with a string key.
@@ -392,7 +394,7 @@ impl ZendHashTable {
         K: Into<ArrayKey<'a>>,
     {
         let key = key.into();
-        let removed = self.get(key.clone()).map(removed_value);
+        let removed = self.get_key(&key).map(Zval::shallow_clone);
         let result = match key {
             ArrayKey::Long(index) => unsafe {
                 #[allow(clippy::cast_sign_loss)]
@@ -435,7 +437,7 @@ impl ZendHashTable {
     /// assert_eq!(ht.len(), 0);
     /// ```
     pub fn remove_index(&mut self, key: ZendLong) -> Option<Zval> {
-        let removed = self.get(key).map(removed_value);
+        let removed = self.get_index(key).map(Zval::shallow_clone);
         let result = unsafe {
             #[allow(clippy::cast_sign_loss)]
             zend_hash_index_del(self, key as zend_ulong)
@@ -707,11 +709,37 @@ impl ZendHashTable {
         Values::new(self)
     }
 
+    /// Returns an iterator over the keys of the hashtable.
+    ///
+    /// An int key comes as [`ArrayKey::Long`]. A string key comes as
+    /// [`ArrayKey::ZendString`], borrowed from the hashtable without a copy.
+    ///
+    /// # Example
+    ///
+    /// ```no_run
+    /// use ext_php_rs::types::{ArrayKey, ZendHashTable};
+    ///
+    /// let mut ht = ZendHashTable::new();
+    /// ht.push("a");
+    /// ht.insert("key", "b");
+    ///
+    /// let mut keys = ht.keys();
+    /// assert_eq!(keys.next(), Some(ArrayKey::Long(0)));
+    /// assert_eq!(keys.next().map(|key| key.to_string()), Some("key".to_string()));
+    /// assert_eq!(keys.next(), None);
+    /// ```
+    #[inline]
+    #[must_use]
+    pub fn keys(&self) -> Keys<'_> {
+        Keys::new(self)
+    }
+
     /// Returns an iterator over the key(s) and value contained inside the
     /// hashtable.
     ///
-    /// A string key that is not UTF-8 comes as [`ArrayKey::ZendString`]. All
-    /// other string keys come as [`ArrayKey::String`].
+    /// An int key comes as [`ArrayKey::Long`]. A string key comes as
+    /// [`ArrayKey::ZendString`], borrowed from the hashtable without a copy.
+    /// The iterator never yields [`ArrayKey::String`] or [`ArrayKey::Str`].
     ///
     /// # Example
     ///
@@ -724,12 +752,9 @@ impl ZendHashTable {
     ///     match &key {
     ///         ArrayKey::Long(index) => {
     ///         }
-    ///         ArrayKey::String(key) => {
-    ///         }
-    ///         ArrayKey::Str(key) => {
-    ///         }
     ///         ArrayKey::ZendString(key) => {
     ///         }
+    ///         ArrayKey::String(_) | ArrayKey::Str(_) => unreachable!(),
     ///     }
     ///     dbg!(key, val);
     /// }
@@ -813,21 +838,7 @@ impl ZendHashTable {
     /// ```
     #[must_use]
     pub fn has_key(&self, key: &ArrayKey<'_>) -> bool {
-        match key {
-            ArrayKey::Long(index) => unsafe {
-                #[allow(clippy::cast_sign_loss)]
-                !zend_hash_index_find(self, *index as zend_ulong).is_null()
-            },
-            ArrayKey::String(key) => unsafe {
-                !zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).is_null()
-            },
-            ArrayKey::Str(key) => unsafe {
-                !zend_hash_str_find(self, key.as_ptr().cast(), key.len() as _).is_null()
-            },
-            ArrayKey::ZendString(key) => unsafe {
-                !zend_hash_find(self, key.as_ptr().cast_mut()).is_null()
-            },
-        }
+        self.get_key(key).is_some()
     }
 
     /// Determines whether this hashtable is immutable.
@@ -851,6 +862,15 @@ impl ZendHashTable {
         let gc_flags = (gc_type_info >> GC_FLAGS_SHIFT) & (GC_FLAGS_MASK >> GC_FLAGS_SHIFT);
 
         gc_flags & ZvalTypeFlags::Immutable.bits() != 0
+    }
+
+    #[cfg(any(php82, test))]
+    #[inline]
+    pub(crate) fn is_packed(&self) -> bool {
+        // SAFETY: `u.flags` and `u.v` are integers over the same 4 bytes, which
+        // Zend initializes when it creates the table.
+        let flags = unsafe { self.u.flags };
+        flags & crate::ffi::HASH_FLAG_PACKED != 0
     }
 }
 
@@ -1032,7 +1052,30 @@ impl IntoZval for ZendEmptyArray {
 mod tests {
     use super::*;
     use crate::embed::Embed;
+    use crate::ffi::GC_IMMUTABLE;
     use crate::types::ZendStr;
+
+    fn describe((key, value): (ArrayKey<'_>, &Zval)) -> String {
+        let key = match key {
+            ArrayKey::Long(index) => format!("Long({index})"),
+            ArrayKey::String(key) => format!("String({key})"),
+            ArrayKey::Str(key) => format!("Str({key})"),
+            ArrayKey::ZendString(key) => {
+                format!("ZendString({})", String::from_utf8_lossy(key.as_bytes()))
+            }
+        };
+        match value.long() {
+            Some(value) => format!("{key}={value}"),
+            None => key,
+        }
+    }
+
+    fn both_ways(ht: &ZendHashTable) -> [Vec<String>; 2] {
+        [
+            ht.iter().map(describe).collect(),
+            ht.iter().rev().map(describe).collect(),
+        ]
+    }
 
     #[test]
     fn empty_array_set_zval_releases_previous_value() {
@@ -1235,5 +1278,175 @@ mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn uninitialized_table_yields_nothing() {
+        let result = Embed::run(|| {
+            let ht = ZendHashTable::new();
+            Some((
+                ht.nNumUsed,
+                both_ways(&ht),
+                ht.iter().len(),
+                ht.keys().next_back().is_none(),
+                ht.values().next().is_none(),
+            ))
+        });
+        assert_eq!(result, Some((0, [vec![], vec![]], 0, true, true)));
+    }
+
+    #[test]
+    fn iter_skips_holes_of_a_packed_table() {
+        let result = Embed::run(|| {
+            let mut ht = ZendHashTable::new();
+            for value in [10, 20, 30, 40, 50] {
+                ht.push(value).ok()?;
+            }
+            ht.remove_index(1)?;
+            ht.remove_index(3)?;
+            Some((ht.is_packed(), ht.iter().len(), both_ways(&ht)))
+        });
+        assert_eq!(
+            result,
+            Some((
+                true,
+                3,
+                [
+                    vec!["Long(0)=10", "Long(2)=30", "Long(4)=50"],
+                    vec!["Long(4)=50", "Long(2)=30", "Long(0)=10"],
+                ]
+                .map(|v| v.into_iter().map(String::from).collect::<Vec<_>>())
+            ))
+        );
+    }
+
+    #[test]
+    fn iter_skips_holes_of_a_hash_table() {
+        let result = Embed::run(|| {
+            let mut ht = ZendHashTable::new();
+            for (key, value) in [("a", 1), ("b", 2), ("c", 3)] {
+                ht.insert(key, value).ok()?;
+            }
+            ht.remove("b")?;
+            Some((ht.is_packed(), ht.iter().len(), both_ways(&ht)))
+        });
+        assert_eq!(
+            result,
+            Some((
+                false,
+                2,
+                [
+                    vec!["ZendString(a)=1", "ZendString(c)=3"],
+                    vec!["ZendString(c)=3", "ZendString(a)=1"],
+                ]
+                .map(|v| v.into_iter().map(String::from).collect::<Vec<_>>())
+            ))
+        );
+    }
+
+    #[test]
+    fn iter_yields_every_string_key_as_zend_string() {
+        let result = Embed::run(|| {
+            let mut ht = ZendHashTable::new();
+            ht.insert("a", 1).ok()?;
+            ht.insert(&ZendStr::new([0xff], false), 2).ok()?;
+            ht.insert("", 3).ok()?;
+            ht.insert(&ZendStr::new_interned("interned", false), 4)
+                .ok()?;
+            Some(both_ways(&ht))
+        });
+        assert_eq!(
+            result,
+            Some(
+                [
+                    vec![
+                        "ZendString(a)=1",
+                        "ZendString(\u{FFFD})=2",
+                        "ZendString()=3",
+                        "ZendString(interned)=4",
+                    ],
+                    vec![
+                        "ZendString(interned)=4",
+                        "ZendString()=3",
+                        "ZendString(\u{FFFD})=2",
+                        "ZendString(a)=1",
+                    ],
+                ]
+                .map(|v| v.into_iter().map(String::from).collect::<Vec<_>>())
+            )
+        );
+    }
+
+    #[test]
+    fn keys_yields_keys_in_both_directions() {
+        let result = Embed::run(|| {
+            let mut ht = ZendHashTable::new();
+            ht.push(10).ok()?;
+            ht.insert("k", 20).ok()?;
+            ht.push(30).ok()?;
+            let mut keys = ht.keys();
+            let first = keys.next().map(|key| key.to_string());
+            let len = keys.len();
+            Some((
+                ht.keys().map(|key| key.to_string()).collect::<Vec<_>>(),
+                ht.keys()
+                    .rev()
+                    .map(|key| key.to_string())
+                    .collect::<Vec<_>>(),
+                first,
+                len,
+                keys.next_back().map(|key| key.to_string()),
+                keys.next().map(|key| key.to_string()),
+                keys.next().is_none(),
+            ))
+        });
+        assert_eq!(
+            result,
+            Some((
+                vec!["0".to_string(), "k".to_string(), "1".to_string()],
+                vec!["1".to_string(), "k".to_string(), "0".to_string()],
+                Some("0".to_string()),
+                2,
+                Some("1".to_string()),
+                Some("k".to_string()),
+                true,
+            ))
+        );
+    }
+
+    #[test]
+    fn next_zval_string_key_holds_its_own_reference() {
+        fn refcounts(ht: &ZendHashTable) -> Vec<(u32, bool)> {
+            ht.keys()
+                .filter_map(|key| match key {
+                    ArrayKey::ZendString(key) => {
+                        // SAFETY: `type_info` is the only field of the `u`
+                        // union.
+                        let type_info = unsafe { key.gc.u.type_info };
+                        Some((key.gc.refcount, type_info & GC_IMMUTABLE != 0))
+                    }
+                    _ => None,
+                })
+                .collect()
+        }
+
+        let result = Embed::run(|| {
+            let zv = Embed::eval("[chr(97) => 1, str_repeat('k', 3) => 2]").ok()?;
+            let ht = zv.array()?;
+            let before = refcounts(ht);
+            let mut iter = ht.iter();
+            let (first, _) = iter.next_zval()?;
+            let (second, _) = iter.next_zval()?;
+            let during = refcounts(ht);
+            let strings = (first.string(), second.string());
+            drop((first, second));
+            Some((before, during, refcounts(ht), strings))
+        });
+        let (before, during, after, strings) = result.expect("the iteration succeeds");
+        assert!(before[0].1);
+        assert_eq!(before[1], (1, false));
+        assert_eq!(during, [before[0], (2, false)]);
+        assert_eq!(after, before);
+        assert_eq!(strings, (Some("a".to_string()), Some("kkk".to_string())));
     }
 }

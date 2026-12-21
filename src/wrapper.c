@@ -55,15 +55,33 @@ static zval *ext_php_rs_hash_result(zval *zv) {
 }
 #endif
 
+#ifdef HASH_FALLIBLE
+// What zend_hash_update_ind does for a key that exists.
+static zval *ext_php_rs_hash_update_found(HashTable *ht, zval *zv, zval *value) {
+  if (Z_TYPE_P(zv) == IS_INDIRECT) {
+    zv = Z_INDIRECT_P(zv);
+  }
+  if (ht->pDestructor != NULL) {
+    ht->pDestructor(zv);
+  }
+  ZVAL_COPY_VALUE(zv, value);
+  return zv;
+}
+#endif
+
 zval *ext_php_rs_zend_hash_update(HashTable *ht, zend_string *key, zval *value, bool fallible) {
 #ifdef HASH_FALLIBLE
   if (fallible) {
-    return ext_php_rs_hash_result(zend_hash_fupdate(ht, key, value));
+    zval *zv = zend_hash_find(ht, key);
+    if (zv != NULL) {
+      return ext_php_rs_hash_update_found(ht, zv, value);
+    }
+    return ext_php_rs_hash_result(zend_hash_fadd_new(ht, key, value));
   }
 #else
   (void) fallible;
 #endif
-  return zend_hash_update(ht, key, value);
+  return zend_hash_update_ind(ht, key, value);
 }
 
 zval *ext_php_rs_zend_hash_str_update(HashTable *ht, const char *key, size_t len, zval *value, bool fallible) {
@@ -72,12 +90,7 @@ zval *ext_php_rs_zend_hash_str_update(HashTable *ht, const char *key, size_t len
   if (fallible && !(GC_FLAGS(ht) & IS_ARRAY_PERSISTENT)) {
     zval *zv = zend_hash_str_find(ht, key, len);
     if (zv != NULL) {
-      // What zend_hash_str_update does for a key that exists.
-      if (ht->pDestructor != NULL) {
-        ht->pDestructor(zv);
-      }
-      ZVAL_COPY_VALUE(zv, value);
-      return zv;
+      return ext_php_rs_hash_update_found(ht, zv, value);
     }
     zend_string *zkey = ext_php_rs_zend_string_finit(key, len, true);
     if (zkey == NULL) {
@@ -90,7 +103,7 @@ zval *ext_php_rs_zend_hash_str_update(HashTable *ht, const char *key, size_t len
 #else
   (void) fallible;
 #endif
-  return zend_hash_str_update(ht, key, len, value);
+  return zend_hash_str_update_ind(ht, key, len, value);
 }
 
 zval *ext_php_rs_zend_hash_index_update(HashTable *ht, zend_ulong h, zval *value, bool fallible) {

@@ -22,9 +22,10 @@ where
     type Error = Error;
 
     fn try_from(value: &'a ZendHashTable) -> Result<Self> {
-        let mut vec = Vec::with_capacity(value.len());
+        let iter = value.iter();
+        let mut vec = Vec::with_capacity(iter.len());
 
-        for (key, val) in value {
+        for (key, val) in iter {
             vec.push((
                 key.try_into()?,
                 V::from_zval(val).ok_or_else(|| Error::ZvalConversion(val.get_type()))?,
@@ -42,9 +43,10 @@ where
     type Error = Error;
 
     fn try_from(value: &'a ZendHashTable) -> Result<Self> {
-        let mut vec = Vec::with_capacity(value.len());
+        let iter = value.iter();
+        let mut vec = Vec::with_capacity(iter.len());
 
-        for (key, val) in value {
+        for (key, val) in iter {
             vec.push((
                 key,
                 V::from_zval(val).ok_or_else(|| Error::ZvalConversion(val.get_type()))?,
@@ -124,9 +126,10 @@ where
     type Error = Error;
 
     fn try_from(value: &'a ZendHashTable) -> Result<Self> {
-        let mut vec = Vec::with_capacity(value.len());
+        let iter = value.iter();
+        let mut vec = Vec::with_capacity(iter.len());
 
-        for (_, val) in value {
+        for (_, val) in iter {
             vec.push(T::from_zval(val).ok_or_else(|| Error::ZvalConversion(val.get_type()))?);
         }
 

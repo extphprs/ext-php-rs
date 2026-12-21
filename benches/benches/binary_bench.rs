@@ -136,6 +136,16 @@ fn array_interned_keys(cnt: usize) -> ExitStatus {
     run_php("array_interned_keys.php", cnt)
 }
 
+#[divan::bench(args = [1, 10, 1_000])]
+fn array_iter_values(cnt: usize) -> ExitStatus {
+    run_php("array_iter_values.php", cnt)
+}
+
+#[divan::bench(args = [1, 10, 1_000])]
+fn array_iter_string_keys(cnt: usize) -> ExitStatus {
+    run_php("array_iter_string_keys.php", cnt)
+}
+
 #[divan::bench(args = [1, 10, 100_000])]
 fn binary_slice_reads(cnt: usize) -> ExitStatus {
     run_php("binary_slice.php", cnt)
