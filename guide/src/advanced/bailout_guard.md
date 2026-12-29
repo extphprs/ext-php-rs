@@ -159,6 +159,8 @@ request with its memory limit error. No `BailoutGuard` is necessary.
 ext-php-rs converts a return value after the function returns. That conversion
 fails in the same way.
 
+- An object that does not fit still causes a bailout. ext-php-rs drops the Rust
+  value of that object. The other values of the function need a `BailoutGuard`.
 - The unwind needs `panic = "unwind"`, which is the default. With
   `panic = "abort"`, ext-php-rs does not use the fallible API. The allocation
   then succeeds past `memory_limit`, and PHP raises the error when the function

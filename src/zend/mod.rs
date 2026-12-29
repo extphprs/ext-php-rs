@@ -66,7 +66,8 @@ pub use try_catch::{CatchError, bailout, run_handler, try_catch, try_catch_first
 #[cfg(feature = "embed")]
 pub(crate) use try_catch::{CatchFrame, panic_wrapper, public_payload};
 pub(crate) use try_catch::{
-    catch_out_of_memory, catch_panic, fallible_alloc, has_pending_oom, out_of_memory, panic_message,
+    catch_out_of_memory, catch_panic, fallible_alloc, has_pending_oom, out_of_memory,
+    panic_message, raise,
 };
 #[cfg(feature = "observer")]
 pub use zend_extension::{ZendExtensionBuilder, ZendExtensionHandler};

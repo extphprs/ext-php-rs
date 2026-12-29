@@ -20,7 +20,7 @@ use crate::{
     gc::GcRoots,
     internal::property::PropertyDescriptor,
     types::{ZendClassObject, ZendHashTable, ZendObject, ZendStr, Zval},
-    zend::{ExecutorGlobals, catch_out_of_memory, catch_panic},
+    zend::{ExecutorGlobals, catch_out_of_memory, catch_panic, raise, try_catch},
 };
 
 /// `ZEND_UNCOMPARABLE`, the `compare` handler's result for objects that cannot
@@ -201,10 +201,20 @@ impl ZendObjectHandlers {
 
         let format = match cloned_val {
             Ok(Some(Some(val))) => {
-                // SAFETY: the engine passes the live object being cloned.
-                let raw = unsafe { ZendClassObject::<T>::new_clone(val, object) }.into_raw();
-                // SAFETY: `into_raw` yields a valid object the engine takes over.
-                return unsafe { &raw mut (*raw).std };
+                // The VM calls this handler with no `try_catch` around it, so
+                // the guard of `val` needs one.
+                let new = try_catch(AssertUnwindSafe(|| {
+                    // SAFETY: the engine passes the live object being cloned.
+                    unsafe { ZendClassObject::<T>::new_clone(val, object) }.into_raw()
+                }));
+                return match new {
+                    // SAFETY: `into_raw` yields a valid object the engine takes over.
+                    Ok(raw) => unsafe { &raw mut (*raw).std },
+                    Err(err) => {
+                        raise(err);
+                        Self::released_placeholder::<T>()
+                    }
+                };
             }
             Ok(Some(None)) => c"Trying to clone an uncloneable object of class %s",
             Ok(None) => c"Object of class %s is not initialized",

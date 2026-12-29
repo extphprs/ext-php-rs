@@ -128,12 +128,21 @@ fn panic_exception(message: &str) -> PhpException {
 /// it themselves, since a panic escaping an `extern "C"` function aborts the
 /// process.
 pub fn run_handler<F: FnOnce() + UnwindSafe>(func: F) {
-    match try_catch(func) {
-        Ok(()) => {}
-        Err(CatchError::Bailout) => unsafe { bailout() },
-        Err(CatchError::Panic(message)) => panic_exception(&message).throw(),
-        Err(CatchError::OutOfMemory) => out_of_memory_exception().throw(),
-        Err(err @ CatchError::NullPanicPtr) => panic_exception(&err.to_string()).throw(),
+    if let Err(err) = try_catch(func) {
+        raise(err);
+    }
+}
+
+/// Re-raises a bailout to the enclosing `zend_try`, and throws any other error
+/// as an exception.
+pub(crate) fn raise(err: CatchError) {
+    match err {
+        // SAFETY: `try_catch` has dropped the guards of its frame, and the
+        // callers own nothing else.
+        CatchError::Bailout => unsafe { bailout() },
+        CatchError::Panic(message) => panic_exception(&message).throw(),
+        CatchError::OutOfMemory => out_of_memory_exception().throw(),
+        err @ CatchError::NullPanicPtr => panic_exception(&err.to_string()).throw(),
     }
 }
 

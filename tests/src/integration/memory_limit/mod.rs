@@ -183,6 +183,53 @@ impl MemoryLimitBox {
     }
 }
 
+static LIVE_VALUES: AtomicU32 = AtomicU32::new(0);
+
+/// A class whose Rust values are counted.
+#[php_class]
+#[php(name = "MemoryLimitValue")]
+pub struct MemoryLimitValue;
+
+impl MemoryLimitValue {
+    fn create() -> Self {
+        LIVE_VALUES.fetch_add(1, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Clone for MemoryLimitValue {
+    fn clone(&self) -> Self {
+        Self::create()
+    }
+}
+
+impl Drop for MemoryLimitValue {
+    fn drop(&mut self) {
+        LIVE_VALUES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[php_impl]
+impl MemoryLimitValue {
+    pub fn __construct() -> Self {
+        Self::create()
+    }
+
+    pub fn next(&self) -> Self {
+        self.clone()
+    }
+}
+
+#[php_function]
+pub fn memory_limit_value() -> MemoryLimitValue {
+    MemoryLimitValue::create()
+}
+
+#[php_function]
+pub fn memory_limit_live_values() -> u32 {
+    LIVE_VALUES.load(Ordering::SeqCst)
+}
+
 pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     #[cfg(feature = "closure")]
     let builder = builder.function(wrap_function!(memory_limit_closure));
@@ -199,6 +246,9 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .function(wrap_function!(memory_limit_report))
         .function(wrap_function!(memory_limit_caught))
         .function(wrap_function!(memory_limit_call))
+        .function(wrap_function!(memory_limit_value))
+        .function(wrap_function!(memory_limit_live_values))
+        .class::<MemoryLimitValue>()
         .class::<MemoryLimitEager>()
         .class::<MemoryLimitBox>()
 }
@@ -417,6 +467,87 @@ mod tests {
     #[test]
     fn statement_handler_at_the_limit() {
         ends_with_the_memory_limit_error("memory_limit_statement_handler.php", 0);
+    }
+
+    /// Runs a script that creates objects until PHP reports the memory limit.
+    /// Returns the number of Rust values that are left when PHP has freed the
+    /// objects, or [`None`] if PHP ended the process.
+    fn values_left_at_the_limit(file: &str) -> Option<i64> {
+        let output = run_php_output(&format!("memory_limit/{file}"));
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains(&format!(
+                "Allowed memory size of {MEMORY_LIMIT} bytes exhausted"
+            )),
+            "{file} must report the memory limit:\n{text}"
+        );
+        assert!(
+            !text.contains("after the loop"),
+            "{file} must not continue after the loop:\n{text}"
+        );
+        if engine() == Engine::Exit {
+            return None;
+        }
+        let left = text
+            .split_once("values left=")
+            .and_then(|(_, rest)| rest.lines().next())
+            .and_then(|left| left.parse().ok())
+            .expect("the shutdown function prints the values that are left");
+        Some(left)
+    }
+
+    /// The Rust value of the object that did not fit is dropped too.
+    fn leaks_no_value_at_the_limit(file: &str) {
+        if let Some(left) = values_left_at_the_limit(file) {
+            assert_eq!(left, 0, "{file} must drop every value");
+        }
+    }
+
+    #[test]
+    fn returned_object_over_the_limit() {
+        leaks_no_value_at_the_limit("memory_limit_object_function.php");
+    }
+
+    #[test]
+    fn object_from_a_method_over_the_limit() {
+        leaks_no_value_at_the_limit("memory_limit_object_method.php");
+    }
+
+    #[test]
+    fn constructed_object_over_the_limit() {
+        leaks_no_value_at_the_limit("memory_limit_object_new.php");
+    }
+
+    #[test]
+    fn cloned_object_over_the_limit() {
+        leaks_no_value_at_the_limit("memory_limit_object_clone.php");
+    }
+
+    #[test]
+    fn cloned_subclass_over_the_limit() {
+        leaks_no_value_at_the_limit("memory_limit_object_clone_subclass.php");
+    }
+
+    /// The handler that calls the callback has its own `try_catch`.
+    #[test]
+    fn object_cloned_in_a_callback_over_the_limit() {
+        leaks_no_value_at_the_limit("memory_limit_object_clone_callback.php");
+    }
+
+    /// The clone is complete when PHP calls `__clone()`, so the engine frees it.
+    /// It depends on the PHP version whether that is before the shutdown function.
+    #[test]
+    fn fatal_error_in_the_clone_method() {
+        if let Some(left) = values_left_at_the_limit("memory_limit_object_clone_method.php") {
+            assert!((0..=1).contains(&left), "{left} values are left");
+        }
+    }
+
+    #[test]
+    fn objects_under_the_limit_drop_their_value_once() {
+        assert!(crate::integration::test::run_php(
+            "memory_limit/memory_limit_object_under.php"
+        ));
     }
 
     #[test]
