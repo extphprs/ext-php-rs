@@ -91,7 +91,7 @@ impl<T: RegisteredClass> ZendClassObject<T> {
     )]
     pub(crate) fn new_bare(val: Option<T>, ce: Option<&'static ClassEntry>) -> ZBox<Self> {
         // The object allocation bails out at `memory_limit`.
-        let val = val.map(BailoutGuard::new);
+        let guarded = val.map(BailoutGuard::new);
         let size = mem::size_of::<ZendClassObject<T>>();
         let meta = T::get_metadata();
         let ce = ptr::from_ref(ce.unwrap_or_else(|| meta.ce())).cast_mut();
@@ -105,10 +105,10 @@ impl<T: RegisteredClass> ZendClassObject<T> {
         unsafe { zend_object_std_init(&raw mut obj.std, ce) };
         unsafe { object_properties_init(&raw mut obj.std, ce) };
 
+        let val = guarded.map(BailoutGuard::into_inner);
         // SAFETY: `obj` is non-null and well aligned as it is a reference.
         // As the data in `obj.obj` is uninitialized, we don't want to drop
         // the data, but directly override it.
-        let val = val.map(BailoutGuard::into_inner);
         unsafe { ptr::write(&raw mut obj.obj, RefCell::new(val)) };
 
         obj.std.handlers = meta.handlers();
