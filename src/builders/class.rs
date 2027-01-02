@@ -489,6 +489,13 @@ impl ClassBuilder {
                 });
             }
         }
+        Ok(())
+    }
+
+    /// Checks each property against the property of the same name that the
+    /// class inherits. It reads the parent class and the interfaces, so it
+    /// needs the engine, which [`Self::validate`] does not.
+    fn validate_inherited_properties(&self) -> Result<()> {
         for prop in self.properties.iter().chain(&self.typed_properties) {
             let replaceable = self
                 .extends
@@ -551,6 +558,7 @@ impl ClassBuilder {
              `do_register_internal_class` dereferences `EG(current_module)`."
         );
         self.validate()?;
+        self.validate_inherited_properties()?;
         ensure_class_name_free(&self.name)?;
 
         self.ce.name = ZendStr::new_interned(&self.name, true).into_raw();
@@ -1171,7 +1179,7 @@ mod tests {
 
     #[test]
     #[cfg(feature = "embed")]
-    fn validate_checks_a_property_against_the_parent_class() {
+    fn inherited_properties_are_checked_against_the_parent_class() {
         use crate::zend::ce;
 
         let validate = |name: &str, flags: PropertyFlags| {
@@ -1180,7 +1188,7 @@ mod tests {
                 flags,
                 ..named_property(name)
             }];
-            class.validate()
+            class.validate_inherited_properties()
         };
         let refused = |name: &str, flags: PropertyFlags| {
             matches!(

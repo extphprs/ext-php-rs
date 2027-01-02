@@ -191,11 +191,11 @@ impl<T: ModuleGlobal> ModuleGlobals<T> {
 /// `globals` must point to uninitialized memory of at least `size_of::<T>()` bytes.
 /// Called by PHP's module initialization machinery.
 pub(crate) unsafe extern "C" fn ginit_callback<T: ModuleGlobal>(globals: *mut std::ffi::c_void) {
-    crate::zend::engine_callback(|| unsafe {
+    unsafe {
         let ptr = globals.cast::<T>();
         ptr.write(T::default());
         (*ptr).ginit();
-    });
+    }
 }
 
 /// GSHUTDOWN callback invoked by PHP before freeing globals memory.
@@ -207,11 +207,11 @@ pub(crate) unsafe extern "C" fn ginit_callback<T: ModuleGlobal>(globals: *mut st
 pub(crate) unsafe extern "C" fn gshutdown_callback<T: ModuleGlobal>(
     globals: *mut std::ffi::c_void,
 ) {
-    crate::zend::engine_callback(|| unsafe {
+    unsafe {
         let ptr = globals.cast::<T>();
         (*ptr).gshutdown();
         std::ptr::drop_in_place(ptr);
-    });
+    }
 }
 
 #[cfg(test)]
