@@ -33,11 +33,11 @@ impl TestNewException {
 }
 
 #[php_class]
-#[php(name = "Test\\TestFileException")]
+#[php(name = "Test\\TestMessageException")]
 #[php(extends(ce = ce::exception, stub = "\\Exception"))]
-pub struct TestFileException {
+pub struct TestMessageException {
     #[php(prop, flags = ext_php_rs::flags::PropertyFlags::Public)]
-    file: String,
+    message: String,
 }
 
 #[php_function]
@@ -58,9 +58,9 @@ pub fn make_custom_exception() -> TestNewException {
 }
 
 #[php_function]
-pub fn make_file_exception() -> TestFileException {
-    TestFileException {
-        file: "index.js".into(),
+pub fn make_message_exception() -> TestMessageException {
+    TestMessageException {
+        message: "from Rust".into(),
     }
 }
 
@@ -193,12 +193,12 @@ pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
         .class::<TestException>()
         .class::<TestError>()
         .class::<TestNewException>()
-        .class::<TestFileException>()
+        .class::<TestMessageException>()
         .class::<TestCredentials>()
         .function(wrap_function!(throw_custom_error))
         .function(wrap_function!(run_throwing_embedded_code))
         .function(wrap_function!(make_custom_exception))
-        .function(wrap_function!(make_file_exception))
+        .function(wrap_function!(make_message_exception))
         .function(wrap_function!(throw_with_password))
         .function(wrap_function!(throw_default_exception))
         .function(wrap_function!(throw_custom_exception))
@@ -224,6 +224,21 @@ mod tests {
         assert!(crate::integration::test::run_php(
             "exception/take_in_interrupt.php"
         ));
+    }
+
+    #[test]
+    fn typed_parent_property_cannot_be_replaced() {
+        let (status, output) = crate::integration::test::load_broken_module("broken-property");
+
+        assert!(!status.success(), "{output}");
+        assert!(
+            output.contains(
+                "module startup failed: property `FileException::$file` cannot replace the \
+                 property that its class inherits"
+            ),
+            "{output}"
+        );
+        assert!(!output.contains("alive"), "{output}");
     }
 
     #[test]

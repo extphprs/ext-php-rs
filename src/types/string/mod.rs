@@ -12,6 +12,7 @@ use std::{
     fmt::Debug,
     hash::{Hash, Hasher},
     ptr, slice,
+    str::FromStr,
 };
 
 use parking_lot::Mutex;
@@ -515,6 +516,14 @@ macro_rules! try_into_zval_str {
 
 try_into_zval_str!(String);
 try_into_zval_str!(&str);
+
+impl FromStr for Zval {
+    type Err = Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::try_from(value)
+    }
+}
 try_from_zval!(String, string, String);
 
 impl<'a> FromZval<'a> for &'a str {
@@ -529,6 +538,16 @@ impl<'a> FromZval<'a> for &'a str {
 #[cfg(feature = "embed")]
 mod tests {
     use crate::embed::Embed;
+    use crate::types::Zval;
+
+    #[test]
+    fn zval_parses_from_a_str() {
+        Embed::run(|| {
+            let zval: Zval = "foo".parse().expect("the string fits in memory");
+
+            assert_eq!(zval.string().as_deref(), Some("foo"));
+        });
+    }
 
     #[test]
     fn test_string() {

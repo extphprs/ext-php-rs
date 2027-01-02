@@ -4,7 +4,7 @@ use std::{fmt::Debug, mem::MaybeUninit, os::raw::c_char, ptr};
 
 use crate::{
     convert::IntoZvalDyn,
-    error::Result,
+    error::{Error, Result},
     ffi::{
         HashTable, ZEND_INTERNAL_FUNCTION, zend_call_known_function, zend_fetch_function_str,
         zend_function, zend_function_entry, zend_hash_str_find_ptr_lc, zend_internal_function,
@@ -123,7 +123,8 @@ impl Function {
     ///
     /// # Errors
     ///
-    /// * If the function call fails, an [`Err`] is returned.
+    /// * [`Error::ExceptionPending`] - If the function threw. The exception
+    ///   stays in the engine.
     /// * If the number of parameters is not a valid `u32` value.
     ///
     /// # Example
@@ -159,7 +160,7 @@ impl Function {
             );
         };
 
-        Ok(retval)
+        Error::call_result(retval)
     }
 }
 

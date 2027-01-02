@@ -3,7 +3,7 @@
 //! This module provides a way to compile and execute PHP code that has been
 //! embedded into the extension binary at compile time using `include_bytes!`.
 //!
-//! Uses `zend_compile_string` + `zend_execute` (not `zend_eval_string`)
+//! Uses `zend_compile_string` and its own frame (not `zend_eval_string`)
 //! to avoid security scanner false positives and compatibility issues
 //! with hardened PHP configurations.
 //!
@@ -58,6 +58,12 @@ pub enum PhpEvalError {
 /// Error reporting is suppressed during execution and restored afterward,
 /// matching the pattern used by production PHP extensions like Blackfire.
 ///
+/// While PHP code runs, for example in a `#[php_function]`, the code has
+/// variables of its own, and they end with the call. It cannot read or change
+/// the variables of its caller. Use `$GLOBALS` to export a value. With no PHP
+/// frame running, for example in RINIT, the variables of the code are the
+/// globals.
+///
 /// # Arguments
 ///
 /// * `code` - Raw PHP source, typically from `include_bytes!` or
@@ -67,7 +73,9 @@ pub enum PhpEvalError {
 ///
 /// Returns [`PhpEvalError::MissingOpenTag`] if the code does not start
 /// with `<?php`. Returns other [`PhpEvalError`] variants if compilation
-/// fails, an exception is thrown, or a fatal error occurs.
+/// fails, an exception is thrown, or a fatal error occurs. Called from PHP, a
+/// fatal error still ends the script: the bailout goes on when the Rust
+/// function returns to the engine.
 ///
 /// Called from PHP, for example in a `#[php_function]`, an uncaught
 /// exception stays pending and reaches the PHP caller. With no PHP frame

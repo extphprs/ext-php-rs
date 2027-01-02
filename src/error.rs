@@ -9,6 +9,7 @@ use crate::{
     exception::PhpException,
     ffi::php_error_docref,
     flags::{ClassFlags, DataType, ErrorType, ZvalTypeFlags},
+    types::Zval,
     zend::{CatchError, ExecutorGlobals},
 };
 
@@ -70,6 +71,15 @@ pub enum Error {
     #[error("property `{property}` is declared twice")]
     DuplicateProperty {
         /// `Class::$property` that was declared twice.
+        property: String,
+    },
+    /// A class declared a property with the name of a property that it
+    /// inherits, and the class cannot replace that property: the inherited
+    /// property is typed, private, final or abstract, or the declaration
+    /// changes `static` or reduces the visibility.
+    #[error("property `{property}` cannot replace the property that its class inherits")]
+    InheritedProperty {
+        /// `Class::$property` that was declared.
         property: String,
     },
     /// A class or enum declared two methods whose names differ only by ASCII
@@ -217,6 +227,18 @@ impl Error {
     /// Returns [`None`] when no exception is pending.
     pub(crate) fn pending_exception() -> Option<Self> {
         ExecutorGlobals::pending_exception_class().map(|class| Self::ExceptionPending { class })
+    }
+
+    /// The return value of an engine call. The engine leaves it undefined
+    /// when the callee threw, and an undefined value must not reach an array:
+    /// the engine counts the element and does not iterate it.
+    /// <https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend_execute_API.c#L1126-L1130>
+    pub(crate) fn call_result(retval: Zval) -> Result<Zval> {
+        if retval.is_undef() {
+            Err(Self::pending_exception().unwrap_or(Self::Callable))
+        } else {
+            Ok(retval)
+        }
     }
 }
 

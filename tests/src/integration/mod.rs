@@ -30,6 +30,7 @@ pub mod observer;
 pub mod panic;
 pub mod payload;
 pub mod persistent_string;
+pub mod php_eval;
 pub mod reference;
 pub mod sapi_activate;
 pub mod separated;

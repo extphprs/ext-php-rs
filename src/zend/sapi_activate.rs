@@ -160,30 +160,32 @@ fn sapi_globals_borrowed_mut() -> bool {
 }
 
 unsafe extern "C" fn activate() -> c_int {
-    // SAFETY: `sapi_activate` would call the previous handler the same way.
-    let result = previous().map_or(ZEND_RESULT_CODE_SUCCESS, |previous| unsafe { previous() });
-    // SAFETY: `CALLBACK` is null or points to a callback that `set_callback`
-    // leaked, so it lives for the rest of the process. The `Acquire` load
-    // pairs with the `Release` store of `set_callback`, which wrote it.
-    let Some(callback) = (unsafe { CALLBACK.load(Ordering::Acquire).as_ref() }) else {
-        return result;
-    };
-    if sapi_globals_borrowed_mut() {
-        return result;
-    }
+    crate::zend::engine_callback(|| {
+        // SAFETY: `sapi_activate` would call the previous handler the same way.
+        let result = previous().map_or(ZEND_RESULT_CODE_SUCCESS, |previous| unsafe { previous() });
+        // SAFETY: `CALLBACK` is null or points to a callback that `set_callback`
+        // leaked, so it lives for the rest of the process. The `Acquire` load
+        // pairs with the `Release` store of `set_callback`, which wrote it.
+        let Some(callback) = (unsafe { CALLBACK.load(Ordering::Acquire).as_ref() }) else {
+            return result;
+        };
+        if sapi_globals_borrowed_mut() {
+            return result;
+        }
 
-    // SAFETY: the SAPI globals of this thread are live during `sapi_activate`,
-    // and no Rust `&mut` to them is alive. The copy only holds pointers to
-    // strings that the SAPI keeps until the request ends.
-    let info = unsafe { (*ext_php_rs_sapi_globals()).request_info };
-    if let Err(CatchError::Bailout) = try_catch(AssertUnwindSafe(|| (callback.0)(&info))) {
-        // SAFETY: this frame holds only `Copy` values, so the jump skips no
-        // destructor. The request startup of PHP and FrankenPHP calls
-        // `sapi_activate` inside a `zend_try`. Without one, the engine ends
-        // the process, as for any other bailout at this point.
-        unsafe { bailout() }
-    }
-    result
+        // SAFETY: the SAPI globals of this thread are live during `sapi_activate`,
+        // and no Rust `&mut` to them is alive. The copy only holds pointers to
+        // strings that the SAPI keeps until the request ends.
+        let info = unsafe { (*ext_php_rs_sapi_globals()).request_info };
+        if let Err(CatchError::Bailout) = try_catch(AssertUnwindSafe(|| (callback.0)(&info))) {
+            // SAFETY: this frame holds only `Copy` values, so the jump skips no
+            // destructor. The request startup of PHP and FrankenPHP calls
+            // `sapi_activate` inside a `zend_try`. Without one, the engine ends
+            // the process, as for any other bailout at this point.
+            unsafe { bailout() }
+        }
+        result
+    })
 }
 
 /// MSHUTDOWN of a module that has the hook. It removes the hook, then runs the

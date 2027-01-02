@@ -21,7 +21,7 @@ use std::ffi::{CString, c_void};
 use std::sync::OnceLock;
 
 use crate::ffi;
-use crate::zend::{ExecuteData, catch_out_of_memory};
+use crate::zend::{ExecuteData, catch_out_of_memory, engine_callback};
 
 /// Trait for handling low-level Zend Engine hooks via `zend_extension`.
 ///
@@ -239,96 +239,114 @@ pub(crate) fn register_config(config: ZendExtensionConfig) {
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_op_array_handler(op_array: *mut ffi::zend_op_array) {
-    if let Some(handler) = get_handler()
-        && let Some(op) = unsafe { op_array.as_mut() }
-    {
-        catch_out_of_memory(|| handler.on_op_array_compiled(op));
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler()
+            && let Some(op) = unsafe { op_array.as_mut() }
+        {
+            catch_out_of_memory(|| handler.on_op_array_compiled(op));
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_statement_handler(execute_data: *mut ffi::zend_execute_data) {
-    if let Some(handler) = get_handler()
-        && let Some(ex) = unsafe { execute_data.as_ref() }
-    {
-        catch_out_of_memory(|| handler.on_statement(ex));
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler()
+            && let Some(ex) = unsafe { execute_data.as_ref() }
+        {
+            catch_out_of_memory(|| handler.on_statement(ex));
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_fcall_begin_handler(execute_data: *mut ffi::zend_execute_data) {
-    if let Some(handler) = get_handler()
-        && let Some(ex) = unsafe { execute_data.as_ref() }
-    {
-        catch_out_of_memory(|| handler.on_fcall_begin(ex));
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler()
+            && let Some(ex) = unsafe { execute_data.as_ref() }
+        {
+            catch_out_of_memory(|| handler.on_fcall_begin(ex));
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_fcall_end_handler(execute_data: *mut ffi::zend_execute_data) {
-    if let Some(handler) = get_handler()
-        && let Some(ex) = unsafe { execute_data.as_ref() }
-    {
-        catch_out_of_memory(|| handler.on_fcall_end(ex));
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler()
+            && let Some(ex) = unsafe { execute_data.as_ref() }
+        {
+            catch_out_of_memory(|| handler.on_fcall_end(ex));
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_op_array_ctor(op_array: *mut ffi::zend_op_array) {
-    if let Some(handler) = get_handler()
-        && let Some(op) = unsafe { op_array.as_mut() }
-    {
-        catch_out_of_memory(|| handler.on_op_array_ctor(op));
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler()
+            && let Some(op) = unsafe { op_array.as_mut() }
+        {
+            catch_out_of_memory(|| handler.on_op_array_ctor(op));
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_op_array_dtor(op_array: *mut ffi::zend_op_array) {
-    if let Some(handler) = get_handler()
-        && let Some(op) = unsafe { op_array.as_mut() }
-    {
-        catch_out_of_memory(|| handler.on_op_array_dtor(op));
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler()
+            && let Some(op) = unsafe { op_array.as_mut() }
+        {
+            catch_out_of_memory(|| handler.on_op_array_dtor(op));
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_message_handler(message: i32, arg: *mut c_void) {
-    if let Some(handler) = get_handler() {
-        catch_out_of_memory(|| handler.on_message(message, arg));
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler() {
+            catch_out_of_memory(|| handler.on_message(message, arg));
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_activate() {
-    if let Some(cfg) = ZEND_EXT_CONFIG.get() {
-        apply_compiler_flags(cfg);
-    }
-    if let Some(handler) = get_handler() {
-        catch_out_of_memory(|| handler.on_activate());
-    }
+    engine_callback(|| {
+        if let Some(cfg) = ZEND_EXT_CONFIG.get() {
+            apply_compiler_flags(cfg);
+        }
+        if let Some(handler) = get_handler() {
+            catch_out_of_memory(|| handler.on_activate());
+        }
+    });
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn ext_deactivate() {
-    if let Some(handler) = get_handler() {
-        catch_out_of_memory(|| handler.on_deactivate());
-    }
+    engine_callback(|| {
+        if let Some(handler) = get_handler() {
+            catch_out_of_memory(|| handler.on_deactivate());
+        }
+    });
 }
 
 // ============================================================================

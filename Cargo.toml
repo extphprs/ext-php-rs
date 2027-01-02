@@ -75,6 +75,7 @@ members = [
     "tests",
     "tests/broken-module",
     "tests/broken-minit",
+    "tests/broken-property",
 ]
 
 [package.metadata.docs.rs]

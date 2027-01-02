@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::ffi;
 use crate::types::Zval;
-use crate::zend::{ClassEntry, catch_out_of_memory};
+use crate::zend::{ClassEntry, catch_out_of_memory, engine_callback};
 
 /// Information about a PHP exception passed to observers.
 #[derive(Debug)]
@@ -208,25 +208,27 @@ fn get_exception_observer() -> Option<&'static (dyn ExceptionObserver + Send + S
 ///
 /// Called from PHP's C code when an exception is thrown.
 unsafe extern "C" fn exception_observer_callback(exception: *mut ffi::zend_object) {
-    // SAFETY: the engine calls the hook with null or the thrown object,
-    // after it sets `EG(exception)`.
-    if let Some(observer) = get_exception_observer()
-        && let Some(info) = (unsafe { ExceptionInfo::from_zend_object(exception) })
-    {
-        catch_out_of_memory(|| observer.on_exception(&info));
-    }
+    engine_callback(|| {
+        // SAFETY: the engine calls the hook with null or the thrown object,
+        // after it sets `EG(exception)`.
+        if let Some(observer) = get_exception_observer()
+            && let Some(info) = (unsafe { ExceptionInfo::from_zend_object(exception) })
+        {
+            catch_out_of_memory(|| observer.on_exception(&info));
+        }
 
-    let prev = PREVIOUS_HOOK.load(Ordering::Acquire);
-    if !prev.is_null() {
-        // SAFETY: `PREVIOUS_HOOK` only holds null or a `ThrowHook` stored by
-        // `exception_observer_startup`. `zend_startup` resets the hook before
-        // the MINITs (php-src Zend/zend.c, `zend_throw_exception_hook = NULL`),
-        // so it belongs to a module loaded before ours, which PHP unloads
-        // after ours.
-        let prev = unsafe { std::mem::transmute::<*mut (), ThrowHook>(prev) };
-        // SAFETY: the engine's own argument, passed on unchanged.
-        unsafe { prev(exception) };
-    }
+        let prev = PREVIOUS_HOOK.load(Ordering::Acquire);
+        if !prev.is_null() {
+            // SAFETY: `PREVIOUS_HOOK` only holds null or a `ThrowHook` stored by
+            // `exception_observer_startup`. `zend_startup` resets the hook before
+            // the MINITs (php-src Zend/zend.c, `zend_throw_exception_hook = NULL`),
+            // so it belongs to a module loaded before ours, which PHP unloads
+            // after ours.
+            let prev = unsafe { std::mem::transmute::<*mut (), ThrowHook>(prev) };
+            // SAFETY: the engine's own argument, passed on unchanged.
+            unsafe { prev(exception) };
+        }
+    });
 }
 
 /// # Panics

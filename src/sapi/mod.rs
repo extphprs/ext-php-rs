@@ -55,6 +55,9 @@ pub enum ScriptError {
     /// paths.
     #[error("the script path is not valid UTF-8")]
     InvalidPath,
+    /// PHP code runs. [`run_script`] only runs the main script of a request.
+    #[error("cannot run a script while PHP code runs")]
+    PhpRunning,
     /// The code called `exit()` or `die()`. Holds the exit status.
     #[error("the script called exit() with status {0}")]
     Exit(i32),
@@ -83,7 +86,9 @@ impl ScriptError {
 ///
 /// Returns an error if the path contains a NUL byte, or if the script fails.
 /// A missing file and a fatal error stop the engine: then
-/// [`ScriptError::is_bailout`] returns `true`.
+/// [`ScriptError::is_bailout`] returns `true`. Called while PHP code runs, for
+/// example in a `#[php_function]`, it returns [`ScriptError::PhpRunning`] and
+/// does not run the script.
 ///
 /// # Example
 ///
@@ -94,6 +99,10 @@ impl ScriptError {
 /// sapi::run_script("index.php").expect("the script failed");
 /// ```
 pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), ScriptError> {
+    if !ExecutorGlobals::get().current_execute_data.is_null() {
+        return Err(ScriptError::PhpRunning);
+    }
+
     #[cfg(unix)]
     let path = std::os::unix::ffi::OsStrExt::as_bytes(path.as_ref().as_os_str());
     #[cfg(not(unix))]
@@ -137,7 +146,9 @@ pub fn run_script<P: AsRef<Path>>(path: P) -> Result<(), ScriptError> {
 /// Evaluates a PHP expression and returns its value.
 ///
 /// PHP compiles `return <code>;`. PHP must run a request: call it after
-/// `php_request_startup`, or inside `Embed::run`.
+/// `php_request_startup`, or inside `Embed::run`. The variables of the code
+/// follow the rule of [`php_eval::execute`](crate::php_eval::execute): the
+/// globals with no PHP frame running, variables of its own otherwise.
 ///
 /// # Errors
 ///

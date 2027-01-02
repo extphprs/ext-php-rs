@@ -76,4 +76,5 @@ bool ext_php_rs_zend_try_catch(void* (*callback)(void *), void *ctx, void **resu
 bool ext_php_rs_zend_first_try_catch(void* (*callback)(void *), void *ctx, void **result);
 void ext_php_rs_zend_bailout();
 zend_op_array *ext_php_rs_zend_compile_string(zend_string *source, const char *filename);
+void ext_php_rs_execute_code(zend_op_array *op_array, zval *retval);
 void ext_php_rs_zend_execute(zend_op_array *op_array);

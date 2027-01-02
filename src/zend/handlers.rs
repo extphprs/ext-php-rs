@@ -20,7 +20,7 @@ use crate::{
     gc::GcRoots,
     internal::property::PropertyDescriptor,
     types::{ZendClassObject, ZendHashTable, ZendObject, ZendStr, Zval},
-    zend::{ExecutorGlobals, catch_out_of_memory, catch_panic},
+    zend::{ExecutorGlobals, catch_out_of_memory, catch_panic, engine_callback},
 };
 
 /// `ZEND_UNCOMPARABLE`, the `compare` handler's result for objects that cannot
@@ -109,121 +109,127 @@ impl ZendObjectHandlers {
         table: *mut *mut Zval,
         n: *mut c_int,
     ) -> *mut ZendHashTable {
-        // SAFETY: the collector passes a live object of class `T` or of a
-        // subclass, and the out pointers of its `get_gc` call.
-        let mut roots = GcRoots::new();
-        // SAFETY: the collector runs no PHP code while it traces, so no
-        // `ClassRefMut` starts while `this` lives. A live one makes `unguarded`
-        // return `None`: its method may be releasing a field, so the Rust roots
-        // are skipped and their targets count as referenced from outside.
-        if let Some(this) = ZendClassObject::<T>::from_zend_obj(unsafe { &*object })
-            .and_then(|class| unsafe { class.unguarded() })
-        {
-            this.gc_trace(&mut roots);
-        }
-        let properties = unsafe { (*object).properties };
-        let slots = unsafe { (&raw mut (*object).properties_table).cast::<Zval>() };
-        let count = unsafe { (*(*object).ce).default_properties_count };
-        if roots.is_empty() {
-            unsafe {
-                if properties.is_null() {
-                    *table = slots;
-                    *n = count;
-                } else {
-                    *table = ptr::null_mut();
-                    *n = 0;
+        engine_callback(|| {
+            // SAFETY: the collector passes a live object of class `T` or of a
+            // subclass, and the out pointers of its `get_gc` call.
+            let mut roots = GcRoots::new();
+            // SAFETY: the collector runs no PHP code while it traces, so no
+            // `ClassRefMut` starts while `this` lives. A live one makes `unguarded`
+            // return `None`: its method may be releasing a field, so the Rust roots
+            // are skipped and their targets count as referenced from outside.
+            if let Some(this) = ZendClassObject::<T>::from_zend_obj(unsafe { &*object })
+                .and_then(|class| unsafe { class.unguarded() })
+            {
+                this.gc_trace(&mut roots);
+            }
+            let properties = unsafe { (*object).properties };
+            let slots = unsafe { (&raw mut (*object).properties_table).cast::<Zval>() };
+            let count = unsafe { (*(*object).ce).default_properties_count };
+            if roots.is_empty() {
+                unsafe {
+                    if properties.is_null() {
+                        *table = slots;
+                        *n = count;
+                    } else {
+                        *table = ptr::null_mut();
+                        *n = 0;
+                    }
+                }
+                return properties;
+            }
+            if properties.is_null() {
+                for index in 0..usize::try_from(count).unwrap_or_default() {
+                    // SAFETY: the object has `default_properties_count` slots.
+                    roots.push(unsafe { &*slots.add(index) });
                 }
             }
-            return properties;
-        }
-        if properties.is_null() {
-            for index in 0..usize::try_from(count).unwrap_or_default() {
-                // SAFETY: the object has `default_properties_count` slots.
-                roots.push(unsafe { &*slots.add(index) });
-            }
-        }
-        unsafe { roots.write_table(table, n) };
-        properties
+            unsafe { roots.write_table(table, n) };
+            properties
+        })
     }
 
     unsafe extern "C" fn free_obj<T: RegisteredClass>(object: *mut ZendObject) {
-        // Try to get the ZendClassObject. This may return None for:
-        // - PHP subclasses/mocks that didn't call the parent constructor
-        // - Objects where the Rust side was never initialized
-        if let Some(obj) = unsafe {
-            object
-                .as_ref()
-                .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-        } {
-            // Manually drop the object as we don't want to free the underlying memory.
-            // A panic in the user's `Drop` must not escape this `extern "C"` frame, and
-            // no exception can be thrown here: this also runs from the collector and at
-            // shutdown. Report it as a warning and keep freeing the object. The
-            // engine reports an out-of-memory unwind itself.
-            // SAFETY: the refcount reached zero, so only guards a bailout skipped
-            // remain, and they are never used again. The value is moved out first:
-            // a `Drop` that reaches `$this` through PHP sees an uninitialized object.
-            let dropped = catch_unwind(AssertUnwindSafe(|| {
-                catch_out_of_memory(|| drop(unsafe { obj.take_unguarded() }));
-            }));
-            if let Err(payload) = dropped {
-                let message = payload
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_owned())
-                    .or_else(|| payload.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "non-string panic payload".to_owned());
-                php_error(
-                    &ErrorType::Warning,
-                    &format!("Rust panic in Drop for {}: {message}", T::CLASS_NAME),
-                );
+        engine_callback(|| {
+            // Try to get the ZendClassObject. This may return None for:
+            // - PHP subclasses/mocks that didn't call the parent constructor
+            // - Objects where the Rust side was never initialized
+            if let Some(obj) = unsafe {
+                object
+                    .as_ref()
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+            } {
+                // Manually drop the object as we don't want to free the underlying memory.
+                // A panic in the user's `Drop` must not escape this `extern "C"` frame, and
+                // no exception can be thrown here: this also runs from the collector and at
+                // shutdown. Report it as a warning and keep freeing the object. The
+                // engine reports an out-of-memory unwind itself.
+                // SAFETY: the refcount reached zero, so only guards a bailout skipped
+                // remain, and they are never used again. The value is moved out first:
+                // a `Drop` that reaches `$this` through PHP sees an uninitialized object.
+                let dropped = catch_unwind(AssertUnwindSafe(|| {
+                    catch_out_of_memory(|| drop(unsafe { obj.take_unguarded() }));
+                }));
+                if let Err(payload) = dropped {
+                    let message = payload
+                        .downcast_ref::<&str>()
+                        .map(|s| (*s).to_owned())
+                        .or_else(|| payload.downcast_ref::<String>().cloned())
+                        .unwrap_or_else(|| "non-string panic payload".to_owned());
+                    php_error(
+                        &ErrorType::Warning,
+                        &format!("Rust panic in Drop for {}: {message}", T::CLASS_NAME),
+                    );
+                }
             }
-        }
 
-        // Always call the standard destructor to clean up the PHP object
-        unsafe { zend_object_std_dtor(object) };
+            // Always call the standard destructor to clean up the PHP object
+            unsafe { zend_object_std_dtor(object) };
+        });
     }
 
     unsafe extern "C" fn clone_obj<T: RegisteredClass>(object: *mut ZendObject) -> *mut ZendObject {
-        // PHP will call OBJ_RELEASE on the returned pointer if an exception
-        // is thrown, so we must NEVER return the original object. Always
-        // allocate a new (possibly uninitialized) object for error paths.
-        let cloned_val = catch_panic(|| {
-            let Some(old) =
-                unsafe { object.as_ref() }.and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-            else {
-                return Ok(None);
-            };
-            let Some(clone) = T::clone_fn() else {
-                return Ok(Some(None));
-            };
-            Ok(Some(Some(clone(&*old.try_borrow()?))))
-        });
+        engine_callback(|| {
+            // PHP will call OBJ_RELEASE on the returned pointer if an exception
+            // is thrown, so we must NEVER return the original object. Always
+            // allocate a new (possibly uninitialized) object for error paths.
+            let cloned_val = catch_panic(|| {
+                let Some(old) = unsafe { object.as_ref() }
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+                else {
+                    return Ok(None);
+                };
+                let Some(clone) = T::clone_fn() else {
+                    return Ok(Some(None));
+                };
+                Ok(Some(Some(clone(&*old.try_borrow()?))))
+            });
 
-        let format = match cloned_val {
-            Ok(Some(Some(val))) => {
-                // SAFETY: the engine passes the live object being cloned.
-                let raw = unsafe { ZendClassObject::<T>::new_clone(val, object) }.into_raw();
-                // SAFETY: `into_raw` yields a valid object the engine takes over.
-                return unsafe { &raw mut (*raw).std };
+            let format = match cloned_val {
+                Ok(Some(Some(val))) => {
+                    // SAFETY: the engine passes the live object being cloned.
+                    let raw = unsafe { ZendClassObject::<T>::new_clone(val, object) }.into_raw();
+                    // SAFETY: `into_raw` yields a valid object the engine takes over.
+                    return unsafe { &raw mut (*raw).std };
+                }
+                Ok(Some(None)) => c"Trying to clone an uncloneable object of class %s",
+                Ok(None) => c"Object of class %s is not initialized",
+                Err(panic) => {
+                    panic.throw();
+                    return Self::released_placeholder::<T>();
+                }
+            };
+            // SAFETY: the engine passes the live object being cloned, and its class
+            // has a name. The name goes through `%s` like in the engine's own clone
+            // error, so the name of an anonymous class stops at its NUL byte.
+            unsafe {
+                zend_throw_error(
+                    ptr::null_mut(),
+                    format.as_ptr(),
+                    (*(*(*object).ce).name).val.as_ptr(),
+                );
             }
-            Ok(Some(None)) => c"Trying to clone an uncloneable object of class %s",
-            Ok(None) => c"Object of class %s is not initialized",
-            Err(panic) => {
-                panic.throw();
-                return Self::released_placeholder::<T>();
-            }
-        };
-        // SAFETY: the engine passes the live object being cloned, and its class
-        // has a name. The name goes through `%s` like in the engine's own clone
-        // error, so the name of an anonymous class stops at its NUL byte.
-        unsafe {
-            zend_throw_error(
-                ptr::null_mut(),
-                format.as_ptr(),
-                (*(*(*object).ce).name).val.as_ptr(),
-            );
-        }
-        Self::released_placeholder::<T>()
+            Self::released_placeholder::<T>()
+        })
     }
 
     /// A fresh uninitialised object for the error paths of `clone_obj`: PHP calls
@@ -251,101 +257,109 @@ impl ZendObjectHandlers {
         cache_slot: *mut *mut c_void,
         rv: *mut Zval,
     ) -> *mut Zval {
-        // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
-        // that didn't call the parent constructor), fall back to standard PHP handling
-        let Some(obj) = (unsafe {
-            object
-                .as_ref()
-                .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-        }) else {
-            let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
-            return unsafe { zend_std_read_property(object, member, type_, cache_slot, rv) };
-        };
+        engine_callback(|| {
+            // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
+            // that didn't call the parent constructor), fall back to standard PHP handling
+            let Some(obj) = (unsafe {
+                object
+                    .as_ref()
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+            }) else {
+                let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
+                return unsafe { zend_std_read_property(object, member, type_, cache_slot, rv) };
+            };
 
-        #[allow(clippy::inline_always)]
-        #[inline(always)]
-        unsafe fn internal<T: RegisteredClass>(
-            object: *mut ZendObject,
-            obj: &ZendClassObject<T>,
-            member: *mut ZendStr,
-            type_: c_int,
-            cache_slot: *mut *mut c_void,
-            rv: *mut Zval,
-        ) -> PhpResult<(*mut Zval, Option<Zval>)> {
-            let prop = unsafe { resolve_property::<T>(member, cache_slot)? };
+            #[allow(clippy::inline_always)]
+            #[inline(always)]
+            unsafe fn internal<T: RegisteredClass>(
+                object: *mut ZendObject,
+                obj: &ZendClassObject<T>,
+                member: *mut ZendStr,
+                type_: c_int,
+                cache_slot: *mut *mut c_void,
+                rv: *mut Zval,
+            ) -> PhpResult<(*mut Zval, Option<Zval>)> {
+                let prop = unsafe { resolve_property::<T>(member, cache_slot)? };
 
-            // retval needs to be treated as initialized, so we set the type to null
-            let rv_mut = unsafe { rv.as_mut().ok_or("Invalid return zval given")? };
-            rv_mut.u1.type_info = ZvalTypeFlags::Null.bits();
+                // retval needs to be treated as initialized, so we set the type to null
+                let rv_mut = unsafe { rv.as_mut().ok_or("Invalid return zval given")? };
+                rv_mut.u1.type_info = ZvalTypeFlags::Null.bits();
 
-            Ok(match prop {
-                Some(prop_info) => {
-                    let object_ce = unsafe { (*object).ce };
-                    if !unsafe { check_property_access(prop_info.flags, object_ce) } {
-                        let is_private = prop_info.flags.contains(PropertyFlags::Private);
-                        let prop_name = unsafe {
-                            member
-                                .as_ref()
-                                .ok_or("Invalid property name pointer given")?
+                Ok(match prop {
+                    Some(prop_info) => {
+                        let object_ce = unsafe { (*object).ce };
+                        if !unsafe { check_property_access(prop_info.flags, object_ce) } {
+                            let is_private = prop_info.flags.contains(PropertyFlags::Private);
+                            let prop_name = unsafe {
+                                member
+                                    .as_ref()
+                                    .ok_or("Invalid property name pointer given")?
+                            };
+                            unsafe {
+                                throw_property_access_error(
+                                    T::CLASS_NAME,
+                                    prop_name.as_str()?,
+                                    is_private,
+                                );
+                            }
+                            return Ok((rv, None));
+                        }
+                        let getter = prop_info
+                            .get
+                            .ok_or("No getter available for this property.")?;
+                        getter(&*obj.try_borrow()?, rv_mut)?;
+                        if !matches!(u32::try_from(type_), Ok(BP_VAR_R | BP_VAR_IS)) {
+                            if !rv_mut.is_object() && !rv_mut.is_reference() {
+                                let class = unsafe { (*object).ce.as_ref() }
+                                    .and_then(|ce| ce.name())
+                                    .unwrap_or(T::CLASS_NAME);
+                                let name =
+                                    unsafe { member.as_ref().ok_or("Invalid property name")? };
+                                php_error(
+                                    &ErrorType::Notice,
+                                    &format!(
+                                        "Indirect modification of overloaded property {class}::${} has no effect",
+                                        name.as_str()?
+                                    ),
+                                );
+                            }
+                            return Ok((rv, None));
+                        }
+                        if !cache_slot.is_null() {
+                            return Ok((rv, None));
+                        }
+                        let info = unsafe {
+                            zend_hash_find(
+                                &raw const T::get_metadata().ce().properties_info,
+                                member,
+                            )
                         };
-                        unsafe {
-                            throw_property_access_error(
-                                T::CLASS_NAME,
-                                prop_name.as_str()?,
-                                is_private,
-                            );
+                        match unsafe { declared_slot(object, info) } {
+                            Some(slot) => (slot, Some(unsafe { store_in_slot(slot, rv_mut) })),
+                            None => (rv, None),
                         }
-                        return Ok((rv, None));
                     }
-                    let getter = prop_info
-                        .get
-                        .ok_or("No getter available for this property.")?;
-                    getter(&*obj.try_borrow()?, rv_mut)?;
-                    if !matches!(u32::try_from(type_), Ok(BP_VAR_R | BP_VAR_IS)) {
-                        if !rv_mut.is_object() && !rv_mut.is_reference() {
-                            let class = unsafe { (*object).ce.as_ref() }
-                                .and_then(|ce| ce.name())
-                                .unwrap_or(T::CLASS_NAME);
-                            let name = unsafe { member.as_ref().ok_or("Invalid property name")? };
-                            php_error(
-                                &ErrorType::Notice,
-                                &format!(
-                                    "Indirect modification of overloaded property {class}::${} has no effect",
-                                    name.as_str()?
-                                ),
-                            );
-                        }
-                        return Ok((rv, None));
-                    }
-                    if !cache_slot.is_null() {
-                        return Ok((rv, None));
-                    }
-                    let info = unsafe {
-                        zend_hash_find(&raw const T::get_metadata().ce().properties_info, member)
-                    };
-                    match unsafe { declared_slot(object, info) } {
-                        Some(slot) => (slot, Some(unsafe { store_in_slot(slot, rv_mut) })),
-                        None => (rv, None),
-                    }
-                }
-                None => (
-                    unsafe { zend_std_read_property(object, member, type_, cache_slot, rv) },
-                    None,
-                ),
-            })
-        }
+                    None => (
+                        unsafe { zend_std_read_property(object, member, type_, cache_slot, rv) },
+                        None,
+                    ),
+                })
+            }
 
-        match catch_panic(|| unsafe { internal::<T>(object, obj, member, type_, cache_slot, rv) }) {
-            Ok((retval, released)) => {
-                drop(released);
-                retval
+            match catch_panic(|| unsafe {
+                internal::<T>(object, obj, member, type_, cache_slot, rv)
+            }) {
+                Ok((retval, released)) => {
+                    drop(released);
+                    retval
+                }
+                Err(e) => {
+                    e.throw();
+                    unsafe { (*rv).set_null() };
+                    rv
+                }
             }
-            Err(e) => {
-                e.throw();
-                unsafe { (*rv).set_null() };
-                rv
-            }
-        }
+        })
     }
 
     #[allow(clippy::items_after_statements)]
@@ -355,96 +369,100 @@ impl ZendObjectHandlers {
         value: *mut Zval,
         cache_slot: *mut *mut c_void,
     ) -> *mut Zval {
-        // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
-        // that didn't call the parent constructor), fall back to standard PHP handling
-        let Some(obj) = (unsafe {
-            object
-                .as_ref()
-                .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-        }) else {
-            let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
-            return unsafe { zend_std_write_property(object, member, value, cache_slot) };
-        };
+        engine_callback(|| {
+            // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
+            // that didn't call the parent constructor), fall back to standard PHP handling
+            let Some(obj) = (unsafe {
+                object
+                    .as_ref()
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+            }) else {
+                let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
+                return unsafe { zend_std_write_property(object, member, value, cache_slot) };
+            };
 
-        #[allow(clippy::inline_always)]
-        #[inline(always)]
-        unsafe fn internal<T: RegisteredClass>(
-            object: *mut ZendObject,
-            obj: &ZendClassObject<T>,
-            member: *mut ZendStr,
-            value: *mut Zval,
-            cache_slot: *mut *mut c_void,
-        ) -> PhpResult<*mut Zval> {
-            let prop = unsafe { resolve_property::<T>(member, cache_slot)? };
-            let value_mut = unsafe { value.as_mut().ok_or("Invalid return zval given")? };
+            #[allow(clippy::inline_always)]
+            #[inline(always)]
+            unsafe fn internal<T: RegisteredClass>(
+                object: *mut ZendObject,
+                obj: &ZendClassObject<T>,
+                member: *mut ZendStr,
+                value: *mut Zval,
+                cache_slot: *mut *mut c_void,
+            ) -> PhpResult<*mut Zval> {
+                let prop = unsafe { resolve_property::<T>(member, cache_slot)? };
+                let value_mut = unsafe { value.as_mut().ok_or("Invalid return zval given")? };
 
-            Ok(match prop {
-                Some(prop_info) => {
-                    let object_ce = unsafe { (*object).ce };
-                    if !unsafe { check_property_access(prop_info.flags, object_ce) } {
-                        let is_private = prop_info.flags.contains(PropertyFlags::Private);
-                        let prop_name = unsafe {
-                            member
-                                .as_ref()
-                                .ok_or("Invalid property name pointer given")?
-                        };
-                        unsafe {
-                            throw_property_access_error(
-                                T::CLASS_NAME,
-                                prop_name.as_str()?,
-                                is_private,
-                            );
+                Ok(match prop {
+                    Some(prop_info) => {
+                        let object_ce = unsafe { (*object).ce };
+                        if !unsafe { check_property_access(prop_info.flags, object_ce) } {
+                            let is_private = prop_info.flags.contains(PropertyFlags::Private);
+                            let prop_name = unsafe {
+                                member
+                                    .as_ref()
+                                    .ok_or("Invalid property name pointer given")?
+                            };
+                            unsafe {
+                                throw_property_access_error(
+                                    T::CLASS_NAME,
+                                    prop_name.as_str()?,
+                                    is_private,
+                                );
+                            }
+                            return Ok(value);
                         }
-                        return Ok(value);
+                        let setter = prop_info
+                            .set
+                            .ok_or("No setter available for this property.")?;
+                        setter(&mut *obj.try_borrow_mut()?, value_mut)?;
+                        value
                     }
-                    let setter = prop_info
-                        .set
-                        .ok_or("No setter available for this property.")?;
-                    setter(&mut *obj.try_borrow_mut()?, value_mut)?;
+                    None => unsafe { zend_std_write_property(object, member, value, cache_slot) },
+                })
+            }
+
+            match catch_panic(|| unsafe { internal::<T>(object, obj, member, value, cache_slot) }) {
+                Ok(rv) => rv,
+                Err(e) => {
+                    e.throw();
                     value
                 }
-                None => unsafe { zend_std_write_property(object, member, value, cache_slot) },
-            })
-        }
-
-        match catch_panic(|| unsafe { internal::<T>(object, obj, member, value, cache_slot) }) {
-            Ok(rv) => rv,
-            Err(e) => {
-                e.throw();
-                value
             }
-        }
+        })
     }
 
     #[allow(clippy::items_after_statements)]
     unsafe extern "C" fn get_properties<T: RegisteredClass>(
         object: *mut ZendObject,
     ) -> *mut ZendHashTable {
-        let props = unsafe { zend_std_get_properties(object) };
-        if props.is_null() {
-            return props;
-        }
+        engine_callback(|| {
+            let props = unsafe { zend_std_get_properties(object) };
+            if props.is_null() {
+                return props;
+            }
 
-        // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
-        // that didn't call the parent constructor), just return standard properties
-        let Some(obj) = (unsafe {
-            object
-                .as_ref()
-                .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-        }) else {
-            return props;
-        };
+            // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
+            // that didn't call the parent constructor), just return standard properties
+            let Some(obj) = (unsafe {
+                object
+                    .as_ref()
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+            }) else {
+                return props;
+            };
 
-        let mut released = Vec::new();
-        if let Err(e) = catch_panic(|| {
-            let _ = unsafe { refresh_slots::<T>(object, &*obj.try_borrow()?, &mut released) };
-            Ok(())
-        }) {
-            e.throw();
-        }
-        drop(released);
+            let mut released = Vec::new();
+            if let Err(e) = catch_panic(|| {
+                let _ = unsafe { refresh_slots::<T>(object, &*obj.try_borrow()?, &mut released) };
+                Ok(())
+            }) {
+                e.throw();
+            }
+            drop(released);
 
-        props
+            props
+        })
     }
 
     unsafe extern "C" fn get_property_ptr_ptr<T: RegisteredClass>(
@@ -453,30 +471,34 @@ impl ZendObjectHandlers {
         type_: c_int,
         cache_slot: *mut *mut c_void,
     ) -> *mut Zval {
-        let backed = unsafe {
-            object
-                .as_ref()
-                .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-        }
-        .is_some();
-        if !backed {
-            let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
-            return unsafe { zend_std_get_property_ptr_ptr(object, member, type_, cache_slot) };
-        }
+        engine_callback(|| {
+            let backed = unsafe {
+                object
+                    .as_ref()
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+            }
+            .is_some();
+            if !backed {
+                let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
+                return unsafe { zend_std_get_property_ptr_ptr(object, member, type_, cache_slot) };
+            }
 
-        match catch_panic(|| unsafe { resolve_property::<T>(member, cache_slot) }) {
-            Ok(Some(_)) => {
-                if !cache_slot.is_null() {
-                    unsafe { cache_slot.add(2).write(ptr::null_mut()) };
+            match catch_panic(|| unsafe { resolve_property::<T>(member, cache_slot) }) {
+                Ok(Some(_)) => {
+                    if !cache_slot.is_null() {
+                        unsafe { cache_slot.add(2).write(ptr::null_mut()) };
+                    }
+                    ptr::null_mut()
                 }
-                ptr::null_mut()
+                Ok(None) => unsafe {
+                    zend_std_get_property_ptr_ptr(object, member, type_, cache_slot)
+                },
+                Err(e) => {
+                    e.throw();
+                    ptr::null_mut()
+                }
             }
-            Ok(None) => unsafe { zend_std_get_property_ptr_ptr(object, member, type_, cache_slot) },
-            Err(e) => {
-                e.throw();
-                ptr::null_mut()
-            }
-        }
+        })
     }
 
     unsafe extern "C" fn unset_property<T: RegisteredClass>(
@@ -484,73 +506,77 @@ impl ZendObjectHandlers {
         member: *mut ZendStr,
         cache_slot: *mut *mut c_void,
     ) {
-        let backed = unsafe {
-            object
-                .as_ref()
-                .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-        }
-        .is_some();
-        if !backed {
-            let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
-            return unsafe { zend_std_unset_property(object, member, cache_slot) };
-        }
-
-        let refused = catch_panic(|| {
-            let Some(prop) = (unsafe { resolve_property::<T>(member, cache_slot)? }) else {
-                return Ok(false);
-            };
-            let name = unsafe { member.as_ref().ok_or("Invalid property name")? }.as_str()?;
-            if unsafe { check_property_access(prop.flags, (*object).ce) } {
-                unsafe { throw_unset_error(T::CLASS_NAME, name) };
-            } else {
-                let is_private = prop.flags.contains(PropertyFlags::Private);
-                unsafe { throw_property_access_error(T::CLASS_NAME, name, is_private) };
+        engine_callback(|| {
+            let backed = unsafe {
+                object
+                    .as_ref()
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
             }
-            Ok(true)
-        });
+            .is_some();
+            if !backed {
+                let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
+                return unsafe { zend_std_unset_property(object, member, cache_slot) };
+            }
 
-        match refused {
-            Ok(true) => {}
-            Ok(false) => unsafe { zend_std_unset_property(object, member, cache_slot) },
-            Err(e) => e.throw(),
-        }
+            let refused = catch_panic(|| {
+                let Some(prop) = (unsafe { resolve_property::<T>(member, cache_slot)? }) else {
+                    return Ok(false);
+                };
+                let name = unsafe { member.as_ref().ok_or("Invalid property name")? }.as_str()?;
+                if unsafe { check_property_access(prop.flags, (*object).ce) } {
+                    unsafe { throw_unset_error(T::CLASS_NAME, name) };
+                } else {
+                    let is_private = prop.flags.contains(PropertyFlags::Private);
+                    unsafe { throw_property_access_error(T::CLASS_NAME, name, is_private) };
+                }
+                Ok(true)
+            });
+
+            match refused {
+                Ok(true) => {}
+                Ok(false) => unsafe { zend_std_unset_property(object, member, cache_slot) },
+                Err(e) => e.throw(),
+            }
+        });
     }
 
     unsafe extern "C" fn compare<T: RegisteredClass>(o1: *mut Zval, o2: *mut Zval) -> c_int {
-        let objects = unsafe { o1.as_ref().zip(o2.as_ref()) }
-            .filter(|(a, b)| a.is_object() && b.is_object())
-            .map(|(a, b)| unsafe { (a.value.obj, b.value.obj) })
-            .filter(|&(a, b)| a != b && unsafe { (*a).ce == (*b).ce });
-        let Some((a, b)) = objects else {
-            return unsafe { zend_std_compare_objects(o1, o2) };
-        };
+        engine_callback(|| {
+            let objects = unsafe { o1.as_ref().zip(o2.as_ref()) }
+                .filter(|(a, b)| a.is_object() && b.is_object())
+                .map(|(a, b)| unsafe { (a.value.obj, b.value.obj) })
+                .filter(|&(a, b)| a != b && unsafe { (*a).ce == (*b).ce });
+            let Some((a, b)) = objects else {
+                return unsafe { zend_std_compare_objects(o1, o2) };
+            };
 
-        let mut released = Vec::new();
-        let refreshed = catch_panic(|| {
-            for object in [a, b] {
-                let Some(obj) = (unsafe {
-                    object
-                        .as_ref()
-                        .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-                }) else {
-                    continue;
-                };
-                unsafe { refresh_slots::<T>(object, &*obj.try_borrow()?, &mut released) }?;
-            }
-            Ok(())
-        });
-        drop(released);
+            let mut released = Vec::new();
+            let refreshed = catch_panic(|| {
+                for object in [a, b] {
+                    let Some(obj) = (unsafe {
+                        object
+                            .as_ref()
+                            .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+                    }) else {
+                        continue;
+                    };
+                    unsafe { refresh_slots::<T>(object, &*obj.try_borrow()?, &mut released) }?;
+                }
+                Ok(())
+            });
+            drop(released);
 
-        match refreshed {
-            Ok(()) if !ExecutorGlobals::has_exception() => unsafe {
-                zend_std_compare_objects(o1, o2)
-            },
-            Ok(()) => UNCOMPARABLE,
-            Err(e) => {
-                e.throw();
-                UNCOMPARABLE
+            match refreshed {
+                Ok(()) if !ExecutorGlobals::has_exception() => unsafe {
+                    zend_std_compare_objects(o1, o2)
+                },
+                Ok(()) => UNCOMPARABLE,
+                Err(e) => {
+                    e.throw();
+                    UNCOMPARABLE
+                }
             }
-        }
+        })
     }
 
     #[allow(clippy::items_after_statements)]
@@ -560,29 +586,32 @@ impl ZendObjectHandlers {
         has_set_exists: c_int,
         cache_slot: *mut *mut c_void,
     ) -> c_int {
-        // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
-        // that didn't call the parent constructor), fall back to standard PHP handling
-        let Some(obj) = (unsafe {
-            object
-                .as_ref()
-                .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
-        }) else {
-            let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
-            return unsafe { zend_std_has_property(object, member, has_set_exists, cache_slot) };
-        };
+        engine_callback(|| {
+            // If the object doesn't have a valid Rust backing (e.g., a mock or subclass
+            // that didn't call the parent constructor), fall back to standard PHP handling
+            let Some(obj) = (unsafe {
+                object
+                    .as_ref()
+                    .and_then(|obj| ZendClassObject::<T>::from_zend_obj(obj))
+            }) else {
+                let cache_slot = unsafe { std_cache_slot::<T>(member, cache_slot) };
+                return unsafe {
+                    zend_std_has_property(object, member, has_set_exists, cache_slot)
+                };
+            };
 
-        #[allow(clippy::inline_always)]
-        #[inline(always)]
-        unsafe fn internal<T: RegisteredClass>(
-            object: *mut ZendObject,
-            obj: &ZendClassObject<T>,
-            member: *mut ZendStr,
-            has_set_exists: c_int,
-            cache_slot: *mut *mut c_void,
-        ) -> PhpResult<c_int> {
-            let prop = unsafe { resolve_property::<T>(member, cache_slot)? };
+            #[allow(clippy::inline_always)]
+            #[inline(always)]
+            unsafe fn internal<T: RegisteredClass>(
+                object: *mut ZendObject,
+                obj: &ZendClassObject<T>,
+                member: *mut ZendStr,
+                has_set_exists: c_int,
+                cache_slot: *mut *mut c_void,
+            ) -> PhpResult<c_int> {
+                let prop = unsafe { resolve_property::<T>(member, cache_slot)? };
 
-            match has_set_exists {
+                match has_set_exists {
                 //
                 // * 0 (has) whether property exists and is not NULL
                 0 => {
@@ -626,18 +655,19 @@ impl ZendObjectHandlers {
                 ),
             }
 
-            Ok(unsafe { zend_std_has_property(object, member, has_set_exists, cache_slot) })
-        }
-
-        match catch_panic(|| unsafe {
-            internal::<T>(object, obj, member, has_set_exists, cache_slot)
-        }) {
-            Ok(rv) => rv,
-            Err(e) => {
-                e.throw();
-                0
+                Ok(unsafe { zend_std_has_property(object, member, has_set_exists, cache_slot) })
             }
-        }
+
+            match catch_panic(|| unsafe {
+                internal::<T>(object, obj, member, has_set_exists, cache_slot)
+            }) {
+                Ok(rv) => rv,
+                Err(e) => {
+                    e.throw();
+                    0
+                }
+            }
+        })
     }
 }
 

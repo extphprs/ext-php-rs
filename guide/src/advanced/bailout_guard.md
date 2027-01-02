@@ -189,6 +189,28 @@ let result = try_catch(|| {
 connection.query("...");
 ```
 
+Called from PHP, `try_catch` only delays the bailout. Rust code continues after
+`Err(CatchError::Bailout)`. When the Rust function returns to PHP, ext-php-rs
+continues the bailout, and PHP does not run the remaining part of the script.
+PHP cannot continue safely: the bailout skipped the engine code that restores
+its state.
+
+```rust,ignore
+#[php_function]
+pub fn guarded_call(callback: ZendCallable) -> bool {
+    try_catch(|| callback.try_call(vec![]).is_ok()).unwrap_or(false)
+}
+```
+
+```php
+guarded_call(fn () => trigger_error('failed', E_USER_ERROR)); // Fatal error: failed
+echo 'after';                                                 // PHP does not run this line
+```
+
+`php_eval::execute`, `sapi::eval` and `sapi::run_script` use `try_catch`, so the
+same rule applies to them. With no `zend_try` around the Rust code, as in MINIT
+or in the closure of `Embed::run`, the bailout stays caught.
+
 `try_catch` also catches a panic inside the closure and returns
 `Err(CatchError::Panic(message))`. It does not resume the panic. If you want the
 panic to continue, call `std::panic::resume_unwind` with your own payload.

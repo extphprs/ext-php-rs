@@ -1,4 +1,5 @@
 #include "wrapper.h"
+#include "zend_observer.h"
 
 #pragma weak zend_empty_string
 #pragma weak zend_one_char_string
@@ -265,12 +266,45 @@ zend_op_array *ext_php_rs_zend_compile_string(zend_string *source, const char *f
 #endif
 }
 
+/* Runs top-level code as `zend_execute()` does, with one difference. While PHP
+ * code runs, `zend_execute()` lends the variables of the nearest user frame to
+ * the code, and the optimizer does not expect a call to change the type of a
+ * local. Here the code gets variables of its own.
+ * https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend_vm_execute.skl#L54-L83 */
+void ext_php_rs_execute_code(zend_op_array *op_array, zval *retval) {
+  if (EG(exception)) {
+    return;
+  }
+
+  zend_execute_data *caller = EG(current_execute_data);
+  zend_array *symbol_table = caller ? zend_new_array(op_array->last_var) : &EG(symbol_table);
+  uint32_t call_info = ZEND_CALL_TOP_CODE | ZEND_CALL_HAS_SYMBOL_TABLE;
+  void *object_or_called_scope = zend_get_this_object(caller);
+  if (object_or_called_scope) {
+    call_info |= ZEND_CALL_HAS_THIS;
+  } else {
+    object_or_called_scope = zend_get_called_scope(caller);
+  }
+
+  op_array->scope = zend_get_executed_scope();
+  zend_execute_data *frame = zend_vm_stack_push_call_frame(
+    call_info, (zend_function *) op_array, 0, object_or_called_scope);
+  frame->symbol_table = symbol_table;
+  zend_init_code_execute_data(frame, op_array, retval);
+  ZEND_OBSERVER_FCALL_BEGIN(frame);
+  zend_execute_ex(frame);
+  zend_vm_stack_free_call_frame(frame);
+
+  if (caller) {
+    zend_array_destroy(symbol_table);
+  }
+}
+
 void ext_php_rs_zend_execute(zend_op_array *op_array) {
   zval local_retval;
   ZVAL_UNDEF(&local_retval);
 
-  op_array->scope = zend_get_executed_scope();
-  zend_execute(op_array, &local_retval);
+  ext_php_rs_execute_code(op_array, &local_retval);
 
   zval_ptr_dtor(&local_retval);
   zend_destroy_static_vars(op_array);

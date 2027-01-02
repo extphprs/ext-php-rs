@@ -1,4 +1,9 @@
-use ext_php_rs::{call_user_func_named, prelude::*, types::Zval};
+use ext_php_rs::{
+    call_user_func_named,
+    prelude::*,
+    types::{ZendObject, Zval},
+    zend::Function,
+};
 
 #[php_function]
 pub fn test_callable(call: ZendCallable, a: String) -> Zval {
@@ -61,8 +66,39 @@ pub fn test_callable_duplicate_named(call: ZendCallable) -> Zval {
         .expect("Failed to call function with duplicate named args")
 }
 
+#[php_class]
+#[derive(Default)]
+pub struct CallCollector {
+    results: Vec<Zval>,
+}
+
+#[php_impl]
+impl CallCollector {
+    pub fn __construct() -> Self {
+        Self::default()
+    }
+
+    pub fn call_method(&mut self, object: &ZendObject, method: &str) {
+        if let Ok(value) = object.try_call_method(method, vec![]) {
+            self.results.push(value);
+        }
+    }
+
+    pub fn call_function(&mut self, name: &str) {
+        let called = Function::try_from_function(name).map(|function| function.try_call(vec![]));
+        if let Some(Ok(value)) = called {
+            self.results.push(value);
+        }
+    }
+
+    pub fn results(&self) -> Vec<Zval> {
+        self.results.iter().map(Zval::shallow_clone).collect()
+    }
+}
+
 pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     builder
+        .class::<CallCollector>()
         .function(wrap_function!(test_callable))
         .function(wrap_function!(test_callable_named))
         .function(wrap_function!(test_callable_mixed))

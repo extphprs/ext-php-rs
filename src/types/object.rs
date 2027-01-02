@@ -287,6 +287,8 @@ impl ZendObject {
     /// # Errors
     ///
     /// * `Error::Callable` - If the method could not be found.
+    /// * `Error::ExceptionPending` - If the method threw. The exception stays
+    ///   in the engine.
     /// * If a parameter could not be converted to a zval.
     /// * If the parameter count is bigger than `u32::MAX`.
     // TODO: Measure this
@@ -324,7 +326,7 @@ impl ZendObject {
             );
         };
 
-        Ok(retval)
+        Error::call_result(retval)
     }
 
     /// Attempts to read a property from the Object. Returns a result containing

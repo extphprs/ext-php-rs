@@ -29,7 +29,7 @@ use std::sync::OnceLock;
 use crate::ffi;
 pub use crate::flags::ErrorType;
 use crate::zend::observer::{FcallInfo, zend_str};
-use crate::zend::{ExecuteData, catch_out_of_memory};
+use crate::zend::{ExecuteData, catch_out_of_memory, engine_callback};
 
 /// A single frame in a PHP backtrace.
 #[derive(Debug, Clone)]
@@ -189,30 +189,32 @@ unsafe extern "C" fn error_observer_callback(
     error_lineno: u32,
     message: *mut ffi::zend_string,
 ) {
-    let Some(observer) = get_error_observer() else {
-        return;
-    };
-
-    let error_type = ErrorType::from_bits_truncate(error_type.cast_unsigned());
-
-    catch_out_of_memory(|| {
-        if !observer.should_observe(error_type) {
+    engine_callback(|| {
+        let Some(observer) = get_error_observer() else {
             return;
-        }
-
-        // SAFETY: the engine passes null or strings it keeps alive and
-        // unchanged until the observers return.
-        let filename = unsafe { zend_str(error_filename) };
-        let message_str = unsafe { zend_str(message) }.unwrap_or("");
-
-        let info = ErrorInfo {
-            error_type,
-            filename,
-            lineno: error_lineno,
-            message: message_str,
         };
 
-        observer.on_error(&info);
+        let error_type = ErrorType::from_bits_truncate(error_type.cast_unsigned());
+
+        catch_out_of_memory(|| {
+            if !observer.should_observe(error_type) {
+                return;
+            }
+
+            // SAFETY: the engine passes null or strings it keeps alive and
+            // unchanged until the observers return.
+            let filename = unsafe { zend_str(error_filename) };
+            let message_str = unsafe { zend_str(message) }.unwrap_or("");
+
+            let info = ErrorInfo {
+                error_type,
+                filename,
+                lineno: error_lineno,
+                message: message_str,
+            };
+
+            observer.on_error(&info);
+        });
     });
 }
 

@@ -1291,6 +1291,9 @@ impl Zval {
     #[must_use]
     pub fn shallow_clone(&self) -> Zval {
         let mut new = Zval::new();
+        if self.is_undef() {
+            return new;
+        }
         new.u1 = self.u1;
         new.value = self.value;
 
@@ -1411,7 +1414,7 @@ impl IntoZval for Zval {
     const NULLABLE: bool = true;
 
     fn set_zval(self, zv: &mut Zval, _: bool) -> Result<()> {
-        *zv = self;
+        *zv = if self.is_undef() { Zval::new() } else { self };
         Ok(())
     }
 }
@@ -1658,6 +1661,17 @@ mod type_byte_tests {
 mod tests {
     use super::*;
     use crate::embed::Embed;
+
+    #[test]
+    fn undefined_value_is_null_when_copied_or_stored() {
+        Embed::run(|| {
+            let mut undefined = Zval::new();
+            undefined.u1.type_info = IS_UNDEF;
+
+            assert!(undefined.shallow_clone().is_null());
+            assert!(undefined.into_zval(false).unwrap().is_null());
+        });
+    }
 
     #[test]
     fn test_zval_null() {

@@ -1,6 +1,7 @@
 #include "sapi.h"
 
 zend_op_array *ext_php_rs_zend_compile_string(zend_string *source, const char *filename);
+void ext_php_rs_execute_code(zend_op_array *op_array, zval *retval);
 
 zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *name) {
   zend_string *source = zend_string_concat3("return ", sizeof("return ") - 1, str, strlen(str), ";", sizeof(";") - 1);
@@ -17,8 +18,7 @@ zend_result ext_php_rs_eval_string(const char *str, zval *retval, const char *na
     CG(compiler_options) = compiler_options;
     if (op_array) {
       EG(no_extensions) = 1;
-      op_array->scope = zend_get_executed_scope();
-      zend_execute(op_array, &local_retval);
+      ext_php_rs_execute_code(op_array, &local_retval);
     }
   } zend_catch {
     bailout = true;

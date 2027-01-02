@@ -145,7 +145,7 @@ impl<'a> ZendCallable<'a> {
         } else if let Some(e) = Error::pending_exception() {
             Err(e)
         } else {
-            Ok(retval)
+            Error::call_result(retval)
         }
     }
 
@@ -237,7 +237,7 @@ impl<'a> ZendCallable<'a> {
         } else if let Some(e) = Error::pending_exception() {
             Err(e)
         } else {
-            Ok(retval)
+            Error::call_result(retval)
         }
     }
 

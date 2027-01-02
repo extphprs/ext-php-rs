@@ -61,9 +61,9 @@ assert($line === $made->getLine(), (string) $made->getLine());
 assert('make_custom_exception' === $made->getTrace()[0]['function'], $made->getTraceAsString());
 
 $line = __LINE__ + 1;
-$js = make_file_exception();
-assert('index.js' === $js->getFile(), $js->getFile());
-assert($line === $js->getLine(), (string) $js->getLine());
+$made = make_message_exception();
+assert('from Rust' === $made->getMessage(), $made->getMessage());
+assert($line === $made->getLine(), (string) $made->getLine());
 
 // @mago-expect lint:no-ini-set
 ini_set('zend.exception_ignore_args', '0');
