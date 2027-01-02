@@ -170,7 +170,7 @@ fn package_range(lock: &str, name: &str) -> std::ops::Range<usize> {
     let after_marker = start + marker.len();
     let end = lock[after_marker..]
         .find("[[package]]\n")
-        .map_or_else(|| lock.len(), |offset| after_marker + offset);
+        .map_or(lock.len(), |offset| after_marker + offset);
     start..end
 }
 

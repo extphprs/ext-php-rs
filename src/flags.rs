@@ -102,14 +102,14 @@ bitflags! {
         const Final = ZEND_ACC_FINAL;
         /// Abstract method
         const Abstract = ZEND_ACC_ABSTRACT;
-        /// Immutable `op_array` and class_entries
+        /// Immutable `op_array` and `class_entries`
         /// (implemented only for lazy loading of `op_array`s)
         const Immutable = ZEND_ACC_IMMUTABLE;
         /// Function has typed arguments / class has typed props
         const HasTypeHints = ZEND_ACC_HAS_TYPE_HINTS;
         /// Top-level class or function declaration
         const TopLevel = ZEND_ACC_TOP_LEVEL;
-        /// op_array or class is preloaded
+        /// `op_array` or class is preloaded
         const Preloaded = ZEND_ACC_PRELOADED;
 
         /// Class entry is an interface
@@ -175,8 +175,8 @@ bitflags! {
         const Final = ZEND_ACC_FINAL;
         /// Abstract method
         const Abstract = ZEND_ACC_ABSTRACT;
-        /// Immutable `op_array` and class_entries
-        /// (implemented only for lazy loading of op_arrays)
+        /// Immutable `op_array` and `class_entries`
+        /// (implemented only for lazy loading of `op_arrays`)
         const Immutable = ZEND_ACC_IMMUTABLE;
         /// Function has typed arguments / class has typed props
         const HasTypeHints = ZEND_ACC_HAS_TYPE_HINTS;
@@ -320,14 +320,26 @@ bitflags! {
         /// Compile warning
         const CompileWarning = E_COMPILE_WARNING;
         /// User error
-        #[cfg_attr(php84, deprecated = "`E_USER_ERROR` is deprecated since PHP 8.4. Throw an exception instead.")]
+        #[cfg_attr(
+            php84,
+            deprecated(
+                since = "0.14.1",
+                note = "`E_USER_ERROR` is deprecated since PHP 8.4. Throw an exception instead."
+            )
+        )]
         const UserError = E_USER_ERROR;
         /// User warning
         const UserWarning = E_USER_WARNING;
         /// User notice
         const UserNotice = E_USER_NOTICE;
         /// Strict
-        #[cfg_attr(php84, deprecated = "`E_STRICT` is removed from `E_ALL` since PHP 8.4 and is never raised.")]
+        #[cfg_attr(
+            php84,
+            deprecated(
+                since = "0.16.0",
+                note = "`E_STRICT` is removed from `E_ALL` since PHP 8.4 and is never raised."
+            )
+        )]
         const Strict = E_STRICT;
         /// Recoverable error
         const RecoverableError = E_RECOVERABLE_ERROR;
