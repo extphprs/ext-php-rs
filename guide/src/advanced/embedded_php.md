@@ -7,7 +7,7 @@ extension binary at compile time and execute them from Rust.
 
 ## Why Not `eval`?
 
-This module uses `zend_compile_string` + `zend_execute` instead of
+This module uses `zend_compile_string` and a frame of its own instead of
 `zend_eval_string` because:
 
 - `zend_eval_string` triggers security scanner false positives (eval-like
@@ -106,6 +106,32 @@ The tag is stripped before compilation.
 | UTF-8 BOM (`0xEF 0xBB 0xBF`) | Stripped before compilation |
 | Empty after tag (e.g. `<?php`) | Returns `Ok(())` immediately |
 | No `<?php` tag (including empty input) | Returns `Err(MissingOpenTag)` |
+
+### Variables
+
+While PHP code runs, the embedded code has its own variables. The embedded
+code cannot read or change the variables of its caller. The variables end when
+`execute` returns. Use `$GLOBALS` to export a value.
+
+```rust,ignore
+#[php_function]
+pub fn acme_init() -> bool {
+    php_eval::execute("<?php $mode = 'production'; $GLOBALS['acme_mode'] = $mode;").is_ok()
+}
+```
+
+```php
+function boot(): void
+{
+    $mode = 1;
+    acme_init();
+    var_dump($mode);                 // int(1)
+    var_dump($GLOBALS['acme_mode']); // string(10) "production"
+}
+```
+
+With no PHP frame, for example in RINIT, the variables of the embedded code are
+the global variables.
 
 ## Lifecycle Hooks
 

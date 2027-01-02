@@ -2610,6 +2610,17 @@ unsafe extern "C" {
     ) -> *mut zend_constant;
 }
 unsafe extern "C" {
+    pub static mut zend_execute_ex:
+        ::std::option::Option<unsafe extern "C" fn(execute_data: *mut zend_execute_data)>;
+}
+unsafe extern "C" {
+    pub fn zend_init_code_execute_data(
+        execute_data: *mut zend_execute_data,
+        op_array: *mut zend_op_array,
+        return_value: *mut zval,
+    );
+}
+unsafe extern "C" {
     pub fn zend_execute(op_array: *mut zend_op_array, return_value: *mut zval);
 }
 unsafe extern "C" {
@@ -2618,6 +2629,12 @@ unsafe extern "C" {
         lcname: *mut zend_string,
         flags: u32,
     ) -> *mut zend_class_entry;
+}
+unsafe extern "C" {
+    pub fn zend_get_called_scope(ex: *const zend_execute_data) -> *mut zend_class_entry;
+}
+unsafe extern "C" {
+    pub fn zend_get_this_object(ex: *const zend_execute_data) -> *mut zend_object;
 }
 unsafe extern "C" {
     pub fn zend_eval_string(
@@ -2632,6 +2649,9 @@ pub struct _zend_vm_stack {
     pub top: *mut zval,
     pub end: *mut zval,
     pub prev: zend_vm_stack,
+}
+unsafe extern "C" {
+    pub fn zend_vm_stack_extend(size: usize) -> *mut ::std::os::raw::c_void;
 }
 unsafe extern "C" {
     pub fn zend_get_executed_filename() -> *const ::std::os::raw::c_char;
@@ -4552,6 +4572,9 @@ pub struct _zend_fiber {
     pub vm_stack: zend_vm_stack,
     pub result: zval,
 }
+unsafe extern "C" {
+    pub static mut zend_observer_fcall_op_array_extension: ::std::os::raw::c_int;
+}
 pub type zend_observer_fcall_begin_handler =
     ::std::option::Option<unsafe extern "C" fn(execute_data: *mut zend_execute_data)>;
 pub type zend_observer_fcall_end_handler = ::std::option::Option<
@@ -4569,6 +4592,9 @@ pub type zend_observer_fcall_init = ::std::option::Option<
 >;
 unsafe extern "C" {
     pub fn zend_observer_fcall_register(arg1: zend_observer_fcall_init);
+}
+unsafe extern "C" {
+    pub fn zend_observer_fcall_begin(execute_data: *mut zend_execute_data);
 }
 pub type zend_observer_error_cb = ::std::option::Option<
     unsafe extern "C" fn(

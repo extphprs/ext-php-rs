@@ -13,6 +13,7 @@ use cfg_if::cfg_if;
 use ext_php_rs::embed::Embed;
 use ext_php_rs::ffi::zend_register_module_ex;
 use ext_php_rs::prelude::*;
+use ext_php_rs::sapi::{self, ScriptError};
 use ext_php_rs::zend::ExecutorGlobals;
 
 #[test]
@@ -64,7 +65,33 @@ fn test_module() {
             reflected.unwrap().string().unwrap().clone(),
             "name|world|string"
         );
+
+        let local = Embed::eval(
+            "(function () { $local = 1; eval_from_rust('$local = 2'); return $local; })()",
+        );
+
+        assert_eq!(local.unwrap().long(), Some(1));
+
+        let refused = Embed::eval(
+            "(function () { return run_script_is_refused('src/embed/test-script.php'); })()",
+        );
+
+        assert_eq!(refused.unwrap().bool(), Some(true));
+        assert_eq!(
+            Embed::eval("$foo").unwrap().string().as_deref(),
+            Some("Hello, foo!")
+        );
     });
+}
+
+#[php_function]
+pub fn eval_from_rust(code: &str) -> bool {
+    sapi::eval(code).is_ok()
+}
+
+#[php_function]
+pub fn run_script_is_refused(path: &str) -> bool {
+    matches!(sapi::run_script(path), Err(ScriptError::PhpRunning))
 }
 
 /// Gives you a nice greeting!
@@ -91,4 +118,6 @@ pub fn module(module: ModuleBuilder) -> ModuleBuilder {
     module
         .function(wrap_function!(hello_world))
         .function(wrap_function!(greet))
+        .function(wrap_function!(eval_from_rust))
+        .function(wrap_function!(run_script_is_refused))
 }
