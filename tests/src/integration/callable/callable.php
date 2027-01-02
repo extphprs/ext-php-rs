@@ -39,3 +39,47 @@ assert($builtinResult === 'Hello PHP', "Builtin named args failed: expected 'Hel
 // Duplicate named params - last value wins
 $dupResult = test_callable_duplicate_named(fn(string $a) => "val:{$a}");
 assert($dupResult === 'val:overwritten', "Duplicate named args failed: expected 'val:overwritten', got '{$dupResult}'");
+
+final class CallTarget
+{
+    public function fails(): never
+    {
+        throw new RuntimeException('failed');
+    }
+
+    public function works(): string
+    {
+        return 'ok';
+    }
+}
+
+function callable_test_fails(): never
+{
+    throw new RuntimeException('failed');
+}
+
+function callable_test_works(): string
+{
+    return 'ok';
+}
+
+$collector = new CallCollector();
+$target = new CallTarget();
+
+try {
+    $collector->callMethod($target, 'fails');
+    assert(false, 'The exception of the method must reach PHP');
+} catch (RuntimeException $e) {
+    assert($e->getMessage() === 'failed');
+}
+$collector->callMethod($target, 'works');
+
+try {
+    $collector->callFunction('callable_test_fails');
+    assert(false, 'The exception of the function must reach PHP');
+} catch (RuntimeException $e) {
+    assert($e->getMessage() === 'failed');
+}
+$collector->callFunction('callable_test_works');
+
+assert($collector->results() === ['ok', 'ok'], 'A call that throws must not give a value');
