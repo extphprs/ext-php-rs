@@ -3,7 +3,8 @@
 function keeps_its_locals(): int
 {
     $count = 1;
-    assert(test_php_eval_execute('<?php $count = "changed";'));
+    $executed = test_php_eval_execute('<?php $count = "changed";');
+    assert($executed);
 
     return $count;
 }
@@ -11,17 +12,22 @@ function keeps_its_locals(): int
 assert(keeps_its_locals() === 1, 'Embedded code must not change a local of the calling function');
 
 $top = 1;
-assert(test_php_eval_execute('<?php $top = "changed";'));
+$executed = test_php_eval_execute('<?php $top = "changed";');
+assert($executed);
 assert($top === 1, 'Embedded code must not change a variable of the calling script');
 
-assert(test_php_eval_execute('<?php $kept = 1;'));
-assert(test_php_eval_execute('<?php $GLOBALS["kept_is_set"] = isset($kept);'));
+$executed = test_php_eval_execute('<?php $kept = 1;');
+
+assert($executed);
+$executed = test_php_eval_execute('<?php $GLOBALS["kept_is_set"] = isset($kept);');
+assert($executed);
 assert($kept_is_set === false, 'A variable of embedded code must end with the call');
 assert(!isset($kept), 'A variable of embedded code must not reach the calling script');
 
 function exports_a_global(): void
 {
-    assert(test_php_eval_execute('<?php $GLOBALS["exported"] = 42;'));
+    $executed = test_php_eval_execute('<?php $GLOBALS["exported"] = 42;');
+    assert($executed);
 }
 
 exports_a_global();
@@ -31,7 +37,8 @@ final class PhpEvalCaller
 {
     public function run(): void
     {
-        assert(test_php_eval_execute('<?php $GLOBALS["caller_class"] = $this::class;'));
+        $executed = test_php_eval_execute('<?php $GLOBALS["caller_class"] = $this::class;');
+        assert($executed);
     }
 }
 
@@ -50,7 +57,8 @@ final class PhpEvalProbe
 
 function destroys_embedded_variables(): int
 {
-    assert(test_php_eval_execute('<?php $probe = new PhpEvalProbe();'));
+    $executed = test_php_eval_execute('<?php $probe = new PhpEvalProbe();');
+    assert($executed);
 
     return PhpEvalProbe::$destroyed;
 }
@@ -74,14 +82,17 @@ try {
 
 $fiber = new Fiber(static function (): string {
     $local = 'fiber';
-    assert(test_php_eval_execute('<?php $local = Fiber::suspend("suspended");'));
+    $executed = test_php_eval_execute('<?php $local = Fiber::suspend("suspended");');
+    assert($executed);
 
     return $local;
 });
 
-assert($fiber->start() === 'suspended');
+$suspended = $fiber->start();
+assert($suspended === 'suspended');
 $fiber->resume('resumed');
 assert($fiber->getReturn() === 'fiber', 'Embedded code must not change a local of the calling fiber');
 
-assert(array_map('test_php_eval_execute', ['<?php $top = "changed";']) === [true]);
+$executed = array_map('test_php_eval_execute', ['<?php $top = "changed";']);
+assert($executed === [true]);
 assert($top === 1, 'Embedded code called by an internal function must not change the calling script');
