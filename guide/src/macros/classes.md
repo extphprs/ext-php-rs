@@ -74,6 +74,37 @@ These operations throw an `Error`:
 If a PHP subclass declares the property again with hooks, PHP uses the Rust
 getter and setter, not the hooks.
 
+### Properties of a Parent Class
+
+A Rust property can have the name of a property that the class inherits. The
+Rust property then replaces the inherited property, and the methods of the
+parent class read the Rust value.
+
+```rust,ignore
+#[php_class]
+#[php(extends(ce = ce::exception, stub = "\\Exception"))]
+pub struct MessageException {
+    #[php(prop)]
+    message: String,
+}
+
+#[php_function]
+pub fn make_message_exception() -> MessageException {
+    MessageException { message: "from Rust".into() }
+}
+```
+
+```php
+var_dump(make_message_exception()->getMessage()); // string(9) "from Rust"
+```
+
+The module does not start, and PHP reports `Error::InheritedProperty`, in these
+cases:
+
+- The inherited property has a type, or is private, final or abstract.
+- Only one of the two properties is static.
+- The Rust property is less visible than the inherited property.
+
 ### Typed properties
 
 A property PHP stores itself, rather than in the Rust struct, can be declared

@@ -15,8 +15,10 @@ use crate::{
     exception::PhpException,
     ffi::{
         _ZEND_TYPE_NAME_BIT, _ZEND_TYPE_NULLABLE_BIT, IS_DOUBLE, IS_LONG, IS_UNDEF, MAY_BE_ANY,
-        ZEND_INTERNAL_FUNCTION, zend_declare_class_constant_ex, zend_declare_property,
-        zend_declare_typed_property, zend_do_implement_interface, zend_hash_str_find_ptr_lc,
+        ZEND_ACC_ABSTRACT, ZEND_ACC_FINAL, ZEND_ACC_PRIVATE, ZEND_ACC_PROTECTED, ZEND_ACC_PUBLIC,
+        ZEND_ACC_STATIC, ZEND_INTERNAL_FUNCTION, zend_declare_class_constant_ex,
+        zend_declare_property, zend_declare_typed_property, zend_do_implement_interface,
+        zend_hash_str_find, zend_hash_str_find_ptr_lc, zend_property_info,
         zend_register_internal_class_ex, zend_register_internal_interface,
     },
     flags::{ClassFlags, ConstantFlags, DataType, MethodFlags, PropertyFlags},
@@ -483,6 +485,25 @@ impl ClassBuilder {
                 });
             }
         }
+        for prop in self.properties.iter().chain(&self.typed_properties) {
+            let replaceable = self
+                .extends
+                .iter()
+                .chain(&self.interfaces)
+                .filter_map(|(ancestor, _)| inherited_property(ancestor(), &prop.name))
+                .all(|inherited| {
+                    can_replace(
+                        inherited.flags,
+                        inherited.type_.type_mask != 0,
+                        prop.flags.bits(),
+                    )
+                });
+            if !replaceable {
+                return Err(Error::InheritedProperty {
+                    property: format!("{}::${}", self.name, prop.name),
+                });
+            }
+        }
         Ok(())
     }
 
@@ -650,6 +671,48 @@ impl ClassBuilder {
 
         Ok(())
     }
+}
+
+/// The property `name` that `class` declares or inherits.
+fn inherited_property<'a>(class: &'a ClassEntry, name: &str) -> Option<&'a zend_property_info> {
+    // SAFETY: a `&ClassEntry` is a class that the engine registered, as
+    // `zend_register_internal_class_ex` in `register` also needs. Its
+    // `properties_info` is an initialized table that maps each name to a
+    // `zend_property_info` that lives as long as the class. `name` is valid
+    // for reads of `name.len()` bytes.
+    // https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend_API.c#L4550-L4561
+    unsafe {
+        zend_hash_str_find(
+            &raw const class.properties_info,
+            name.as_ptr().cast(),
+            name.len(),
+        )
+        .as_ref()?
+        .value
+        .ptr
+        .cast::<zend_property_info>()
+        .as_ref()
+    }
+}
+
+/// Whether a class can declare a property with `flags` under the name of a
+/// property with `inherited_flags` that it inherits.
+///
+/// For an internal class, `zend_declare_typed_property` gives the new property
+/// the slot of the inherited one and replaces its `zend_property_info`. It
+/// skips `do_inherit_property`, so these are the rules of that function for an
+/// untyped property. A typed property is refused: the new declaration would
+/// drop a type that the optimizer and the methods of the parent rely on. A
+/// private property is refused: it needs a slot of its own. Before PHP 8.4, the
+/// `final` bit is `ZEND_ACC_PROMOTED`, which an internal class never sets.
+/// <https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend_inheritance.c#L1441-L1535>
+/// <https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend_API.c#L4528-L4561>
+fn can_replace(inherited_flags: u32, inherited_is_typed: bool, flags: u32) -> bool {
+    const VISIBILITY: u32 = ZEND_ACC_PUBLIC | ZEND_ACC_PROTECTED | ZEND_ACC_PRIVATE;
+    !inherited_is_typed
+        && inherited_flags & (ZEND_ACC_PRIVATE | ZEND_ACC_FINAL | ZEND_ACC_ABSTRACT) == 0
+        && (inherited_flags ^ flags) & ZEND_ACC_STATIC == 0
+        && flags & VISIBILITY <= inherited_flags & VISIBILITY
 }
 
 /// The type mask of a property declared with `ty`, or `None` when a property
@@ -1064,6 +1127,76 @@ mod tests {
                 Err(Error::DuplicateClass { class }) if class == "STDCLASS"
             ));
             assert!(ensure_class_name_free("ExtPhpRsNoSuchClass").is_ok());
+            true
+        });
+        assert!(ran);
+    }
+
+    #[test]
+    fn can_replace_follows_the_inheritance_rules() {
+        let public = ZEND_ACC_PUBLIC;
+        let protected = ZEND_ACC_PROTECTED;
+        let private = ZEND_ACC_PRIVATE;
+        let cases = [
+            (protected, false, public, true),
+            (protected, false, protected, true),
+            (public, false, 0, true),
+            (
+                public | ZEND_ACC_STATIC,
+                false,
+                public | ZEND_ACC_STATIC,
+                true,
+            ),
+            (protected, true, public, false),
+            (private, false, public, false),
+            (public, false, protected, false),
+            (protected, false, private, false),
+            (public, false, public | ZEND_ACC_STATIC, false),
+            (public | ZEND_ACC_STATIC, false, public, false),
+            (public | ZEND_ACC_FINAL, false, public, false),
+            (public | ZEND_ACC_ABSTRACT, false, public, false),
+        ];
+        for (inherited_flags, inherited_is_typed, flags, expected) in cases {
+            assert_eq!(
+                can_replace(inherited_flags, inherited_is_typed, flags),
+                expected,
+                "{inherited_flags:#x} {inherited_is_typed} {flags:#x}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "embed")]
+    fn validate_checks_a_property_against_the_parent_class() {
+        use crate::zend::ce;
+
+        let validate = |name: &str, flags: PropertyFlags| {
+            let mut class = ClassBuilder::new("Foo").extends((ce::exception, "Exception"));
+            class.properties = vec![ClassProperty {
+                flags,
+                ..named_property(name)
+            }];
+            class.validate()
+        };
+        let refused = |name: &str, flags: PropertyFlags| {
+            matches!(
+                validate(name, flags),
+                Err(Error::InheritedProperty { property }) if property == format!("Foo::${name}")
+            )
+        };
+        let ran = crate::embed::Embed::run(|| {
+            assert!(validate("message", PropertyFlags::Public).is_ok());
+            assert!(validate("code", PropertyFlags::Protected).is_ok());
+            assert!(validate("unknown", PropertyFlags::Private).is_ok());
+            assert!(refused("file", PropertyFlags::Public));
+            assert!(refused("line", PropertyFlags::Protected));
+            assert!(refused("trace", PropertyFlags::Public));
+            assert!(refused("previous", PropertyFlags::Private));
+            assert!(refused("message", PropertyFlags::Private));
+            assert!(refused(
+                "message",
+                PropertyFlags::Public | PropertyFlags::Static
+            ));
             true
         });
         assert!(ran);

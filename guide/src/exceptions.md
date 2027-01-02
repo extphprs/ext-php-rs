@@ -153,7 +153,11 @@ try {
 }
 ```
 
-A Rust property with the name `file`, `line` or `trace` keeps its Rust value.
+A Rust property can have the name `message` or `code`: `getMessage()` and
+`getCode()` then return the Rust value. `Exception` and `Error` declare `file`
+and `line` with a type, and `trace` and `previous` as private. A Rust property
+cannot have one of these names: the module does not start. Refer to
+[Properties of a Parent Class](./macros/classes.md#properties-of-a-parent-class).
 
 ## Panics
 

@@ -72,6 +72,15 @@ pub enum Error {
         /// `Class::$property` that was declared twice.
         property: String,
     },
+    /// A class declared a property with the name of a property that it
+    /// inherits, and the class cannot replace that property: the inherited
+    /// property is typed, private, final or abstract, or the declaration
+    /// changes `static` or reduces the visibility.
+    #[error("property `{property}` cannot replace the property that its class inherits")]
+    InheritedProperty {
+        /// `Class::$property` that was declared.
+        property: String,
+    },
     /// A class or enum declared two methods whose names differ only by ASCII
     /// case. PHP method names ignore case.
     #[error("method `{method}` is declared twice")]

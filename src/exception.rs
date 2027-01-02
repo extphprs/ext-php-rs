@@ -277,8 +277,6 @@ fn throw_zend_str(ex: &ClassEntry, code: i32, message: &ZendStr) -> Result<()> {
 ///     message: String,
 ///     #[php(prop, flags = ext_php_rs::flags::PropertyFlags::Public)]
 ///     code: i32,
-///     #[php(prop, flags = ext_php_rs::flags::PropertyFlags::Public)]
-///     file: String,
 /// }
 ///
 /// #[php_module]
@@ -286,7 +284,7 @@ fn throw_zend_str(ex: &ClassEntry, code: i32, message: &ZendStr) -> Result<()> {
 ///     module
 /// }
 ///
-/// let error = JsException { message: "A JS error occurred.".to_string(), code: 100, file: "index.js".to_string() };
+/// let error = JsException { message: "A JS error occurred.".to_string(), code: 100 };
 /// throw_object( error.into_zval(true).unwrap() );
 /// ```
 pub fn throw_object(zval: Zval) -> Result<()> {
@@ -307,7 +305,7 @@ pub fn throw_object(zval: Zval) -> Result<()> {
 /// (`zend_implement_throwable`), and `trace` is private to them, so the values
 /// are written in the scope of that parent. They go through the standard
 /// handler, not the handlers of the class: a property hook of a PHP subclass
-/// runs, and a Rust property with one of these names keeps its value.
+/// runs.
 ///
 /// # Safety
 ///
