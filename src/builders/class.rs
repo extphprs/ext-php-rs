@@ -325,26 +325,30 @@ impl ClassBuilder {
     /// class name specified when creating the builder.
     pub fn object_override<T: RegisteredClass>(mut self) -> Self {
         extern "C" fn create_object<T: RegisteredClass>(ce: *mut ClassEntry) -> *mut ZendObject {
-            // Try to initialize with a default instance if available.
-            // This is critical for exception classes that extend \Exception, because
-            // PHP's zend_throw_exception_ex creates objects via create_object without
-            // calling the constructor, then immediately accesses properties.
-            // Without default initialization, accessing properties on uninitialized
-            // objects would panic.
-            if let Some(instance) = crate::zend::catch_out_of_memory(T::default_init).flatten() {
-                // `ce` is `T`'s class or a PHP subclass of it: the object is one
-                // of the class `new` names.
-                let obj = ZendClassObject::<T>::new_in(instance, unsafe { ce.as_ref() }).into_raw();
-                // SAFETY: `into_raw` yields a valid, exclusively owned object that
-                // the engine takes over.
-                return unsafe { (*obj).get_mut_zend_obj() };
-            }
+            crate::zend::engine_callback(|| -> *mut ZendObject {
+                // Try to initialize with a default instance if available.
+                // This is critical for exception classes that extend \Exception, because
+                // PHP's zend_throw_exception_ex creates objects via create_object without
+                // calling the constructor, then immediately accesses properties.
+                // Without default initialization, accessing properties on uninitialized
+                // objects would panic.
+                if let Some(instance) = crate::zend::catch_out_of_memory(T::default_init).flatten()
+                {
+                    // `ce` is `T`'s class or a PHP subclass of it: the object is one
+                    // of the class `new` names.
+                    let obj =
+                        ZendClassObject::<T>::new_in(instance, unsafe { ce.as_ref() }).into_raw();
+                    // SAFETY: `into_raw` yields a valid, exclusively owned object that
+                    // the engine takes over.
+                    return unsafe { (*obj).get_mut_zend_obj() };
+                }
 
-            // SAFETY: After calling this function, PHP will always call the constructor
-            // defined below, which assumes that the object is uninitialized.
-            let obj = ZendClassObject::<T>::new_uninit(unsafe { ce.as_ref() }).into_raw();
-            // SAFETY: same ownership transfer as above.
-            unsafe { (*obj).get_mut_zend_obj() }
+                // SAFETY: After calling this function, PHP will always call the constructor
+                // defined below, which assumes that the object is uninitialized.
+                let obj = ZendClassObject::<T>::new_uninit(unsafe { ce.as_ref() }).into_raw();
+                // SAFETY: same ownership transfer as above.
+                unsafe { (*obj).get_mut_zend_obj() }
+            })
         }
 
         zend_fastcall! {

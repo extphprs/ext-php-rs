@@ -73,7 +73,9 @@ pub enum PhpEvalError {
 ///
 /// Returns [`PhpEvalError::MissingOpenTag`] if the code does not start
 /// with `<?php`. Returns other [`PhpEvalError`] variants if compilation
-/// fails, an exception is thrown, or a fatal error occurs.
+/// fails, an exception is thrown, or a fatal error occurs. Called from PHP, a
+/// fatal error still ends the script: the bailout goes on when the Rust
+/// function returns to the engine.
 ///
 /// Called from PHP, for example in a `#[php_function]`, an uncaught
 /// exception stays pending and reaches the PHP caller. With no PHP frame

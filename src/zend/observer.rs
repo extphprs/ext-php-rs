@@ -24,7 +24,7 @@ use std::sync::OnceLock;
 use crate::ffi;
 use crate::flags::FunctionType;
 use crate::types::Zval;
-use crate::zend::{ClassEntry, ExecuteData, catch_out_of_memory};
+use crate::zend::{ClassEntry, ExecuteData, catch_out_of_memory, engine_callback};
 
 /// Metadata about a function being called.
 #[derive(Debug, Clone)]
@@ -145,42 +145,46 @@ fn get_observer() -> Option<&'static (dyn FcallObserver + Send + Sync)> {
 unsafe extern "C" fn observer_fcall_init(
     execute_data: *mut ffi::zend_execute_data,
 ) -> ffi::zend_observer_fcall_handlers {
-    let empty = ffi::zend_observer_fcall_handlers {
-        begin: None,
-        end: None,
-    };
+    engine_callback(|| {
+        let empty = ffi::zend_observer_fcall_handlers {
+            begin: None,
+            end: None,
+        };
 
-    let Some(observer) = get_observer() else {
-        return empty;
-    };
+        let Some(observer) = get_observer() else {
+            return empty;
+        };
 
-    let observe = catch_out_of_memory(|| {
-        // SAFETY: the engine passes the frame it installs handlers for. Its
-        // function and names outlive this call.
-        let info = unsafe { FcallInfo::from_execute_data(execute_data) };
-        observer.should_observe(&info)
-    });
+        let observe = catch_out_of_memory(|| {
+            // SAFETY: the engine passes the frame it installs handlers for. Its
+            // function and names outlive this call.
+            let info = unsafe { FcallInfo::from_execute_data(execute_data) };
+            observer.should_observe(&info)
+        });
 
-    if observe == Some(true) {
-        ffi::zend_observer_fcall_handlers {
-            begin: Some(observer_begin),
-            end: Some(observer_end),
+        if observe == Some(true) {
+            ffi::zend_observer_fcall_handlers {
+                begin: Some(observer_begin),
+                end: Some(observer_end),
+            }
+        } else {
+            empty
         }
-    } else {
-        empty
-    }
+    })
 }
 
 /// # Safety
 ///
 /// Called from PHP's C code.
 unsafe extern "C" fn observer_begin(execute_data: *mut ffi::zend_execute_data) {
-    // SAFETY: the engine passes the live frame that begins.
-    if let Some(observer) = get_observer()
-        && let Some(ex) = unsafe { execute_data.as_ref() }
-    {
-        catch_out_of_memory(|| observer.begin(ex));
-    }
+    engine_callback(|| {
+        // SAFETY: the engine passes the live frame that begins.
+        if let Some(observer) = get_observer()
+            && let Some(ex) = unsafe { execute_data.as_ref() }
+        {
+            catch_out_of_memory(|| observer.begin(ex));
+        }
+    });
 }
 
 /// # Safety
@@ -190,14 +194,16 @@ unsafe extern "C" fn observer_end(
     execute_data: *mut ffi::zend_execute_data,
     retval: *mut ffi::zval,
 ) {
-    // SAFETY: the engine passes the live frame that ends, and `retval` is
-    // null or an initialized zval of that frame that outlives this call.
-    if let Some(observer) = get_observer()
-        && let Some(ex) = unsafe { execute_data.as_ref() }
-    {
-        let retval_ref = unsafe { retval.cast_const().cast::<Zval>().as_ref() };
-        catch_out_of_memory(|| observer.end(ex, retval_ref));
-    }
+    engine_callback(|| {
+        // SAFETY: the engine passes the live frame that ends, and `retval` is
+        // null or an initialized zval of that frame that outlives this call.
+        if let Some(observer) = get_observer()
+            && let Some(ex) = unsafe { execute_data.as_ref() }
+        {
+            let retval_ref = unsafe { retval.cast_const().cast::<Zval>().as_ref() };
+            catch_out_of_memory(|| observer.end(ex, retval_ref));
+        }
+    });
 }
 
 /// # Panics

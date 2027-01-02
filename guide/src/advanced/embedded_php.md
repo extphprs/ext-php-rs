@@ -169,6 +169,10 @@ if let Err(e) = php_eval::execute(SETUP_CODE) {
 }
 ```
 
+After `PhpEvalError::Bailout`, Rust code continues. Called from PHP, the fatal
+error then ends the script when the Rust function returns. Refer to
+[Catching a bailout yourself](./bailout_guard.md#catching-a-bailout-yourself).
+
 ## How It Works
 
 1. **Build time**: `include_bytes!` embeds the `.php` file contents into the

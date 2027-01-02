@@ -525,109 +525,122 @@ fn with_server_context<S: Sapi, R: Copy>(fallback: R, f: impl FnOnce(&mut S::Con
 }
 
 extern "C" fn trampoline_activate() -> c_int {
-    if let Some(proto_num) = STATE.with(|state| state.request.get()?.proto_num)
-        && !sapi_globals_borrowed()
-    {
-        // SAFETY: PHP calls `activate` from `sapi_activate` on this thread, so
-        // the SAPI globals are live, and no Rust reference to them is alive
-        // (checked above). `sapi_activate` sets `proto_num` to 1000 just
-        // before, and leaves the override to this callback:
-        // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L421-L425
-        unsafe { (*ext_php_rs_sapi_globals()).request_info.proto_num = proto_num };
-    }
-    ZEND_RESULT_CODE_SUCCESS
+    crate::zend::engine_callback(|| {
+        if let Some(proto_num) = STATE.with(|state| state.request.get()?.proto_num)
+            && !sapi_globals_borrowed()
+        {
+            // SAFETY: PHP calls `activate` from `sapi_activate` on this thread, so
+            // the SAPI globals are live, and no Rust reference to them is alive
+            // (checked above). `sapi_activate` sets `proto_num` to 1000 just
+            // before, and leaves the override to this callback:
+            // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L421-L425
+            unsafe { (*ext_php_rs_sapi_globals()).request_info.proto_num = proto_num };
+        }
+        ZEND_RESULT_CODE_SUCCESS
+    })
 }
 
 extern "C" fn trampoline_deactivate() -> c_int {
-    if sapi_globals_borrowed() {
-        return ZEND_RESULT_CODE_SUCCESS;
-    }
-    // SAFETY: PHP calls `deactivate` from `sapi_deactivate_module` on this
-    // thread, so the SAPI globals are live, and no Rust reference to them is
-    // alive (checked above). The writes go through place expressions.
-    // `sapi_deactivate_module` `efree`s the credentials just before this call,
-    // and PHP 8.1, 8.2 before 8.2.25 and 8.3 before 8.3.13 leave the pointers
-    // dangling. Nulling them here keeps a later request or `run_request_scope`
-    // from freeing them again:
-    // https://github.com/php/php-src/blob/php-8.1.34/main/SAPI.c#L508-L526
-    unsafe {
-        let request_info = &raw mut (*ext_php_rs_sapi_globals()).request_info;
-        (*request_info).cookie_data = ptr::null_mut();
-        (*request_info).auth_user = ptr::null_mut();
-        (*request_info).auth_password = ptr::null_mut();
-        (*request_info).auth_digest = ptr::null_mut();
-    }
-    STATE.with(|state| state.cookies.take());
-    ZEND_RESULT_CODE_SUCCESS
+    crate::zend::engine_callback(|| {
+        if sapi_globals_borrowed() {
+            return ZEND_RESULT_CODE_SUCCESS;
+        }
+        // SAFETY: PHP calls `deactivate` from `sapi_deactivate_module` on this
+        // thread, so the SAPI globals are live, and no Rust reference to them is
+        // alive (checked above). The writes go through place expressions.
+        // `sapi_deactivate_module` `efree`s the credentials just before this call,
+        // and PHP 8.1, 8.2 before 8.2.25 and 8.3 before 8.3.13 leave the pointers
+        // dangling. Nulling them here keeps a later request or `run_request_scope`
+        // from freeing them again:
+        // https://github.com/php/php-src/blob/php-8.1.34/main/SAPI.c#L508-L526
+        unsafe {
+            let request_info = &raw mut (*ext_php_rs_sapi_globals()).request_info;
+            (*request_info).cookie_data = ptr::null_mut();
+            (*request_info).auth_user = ptr::null_mut();
+            (*request_info).auth_password = ptr::null_mut();
+            (*request_info).auth_digest = ptr::null_mut();
+        }
+        STATE.with(|state| state.cookies.take());
+        ZEND_RESULT_CODE_SUCCESS
+    })
 }
 
 extern "C" fn trampoline_ub_write<S: Sapi>(str: *const c_char, str_length: usize) -> usize {
-    if str.is_null() || str_length == 0 {
-        return 0;
-    }
-    with_server_context::<S, usize>(0, |ctx| {
-        let output = STATE.with(|state| state.output.as_ptr());
-        // SAFETY: `output` points to the live buffer of this thread. Only this
-        // closure uses it, and only while it holds the context of the request,
-        // which a nested call cannot get, so no other reference to the buffer
-        // exists. The buffer stays in the thread-local, so a bailout out of
-        // `S::ub_write` skips no destructor.
-        let output = unsafe { &mut *output };
-        output.clear();
-        // SAFETY: `str` is non-null (checked above) and `u8` has alignment 1.
-        // PHP passes `str_length` initialized bytes of one object, at most
-        // `isize::MAX`, and does not change them before user code runs. The
-        // slice dies after the copy:
-        // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
-        let bytes = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
-        output.extend_from_slice(bytes);
-        let written = S::ub_write(ctx, output);
-        output.clear();
-        output.shrink_to(OUTPUT_BUFFER_KEPT);
-        written
+    crate::zend::engine_callback(|| {
+        if str.is_null() || str_length == 0 {
+            return 0;
+        }
+        with_server_context::<S, usize>(0, |ctx| {
+            let output = STATE.with(|state| state.output.as_ptr());
+            // SAFETY: `output` points to the live buffer of this thread. Only this
+            // closure uses it, and only while it holds the context of the request,
+            // which a nested call cannot get, so no other reference to the buffer
+            // exists. The buffer stays in the thread-local, so a bailout out of
+            // `S::ub_write` skips no destructor.
+            let output = unsafe { &mut *output };
+            output.clear();
+            // SAFETY: `str` is non-null (checked above) and `u8` has alignment 1.
+            // PHP passes `str_length` initialized bytes of one object, at most
+            // `isize::MAX`, and does not change them before user code runs. The
+            // slice dies after the copy:
+            // https://github.com/php/php-src/blob/bd642b07292/main/output.c#L1124-L1131
+            let bytes = unsafe { std::slice::from_raw_parts(str.cast::<u8>(), str_length) };
+            output.extend_from_slice(bytes);
+            let written = S::ub_write(ctx, output);
+            output.clear();
+            output.shrink_to(OUTPUT_BUFFER_KEPT);
+            written
+        })
     })
 }
 
 extern "C" fn trampoline_log_message<S: Sapi>(message: *const c_char, syslog_type: c_int) {
-    if message.is_null() {
-        return;
-    }
-    // SAFETY: PHP passes a NUL-terminated C string from `php_log_err_with_severity`.
-    // The pointer is non-null (checked above) and valid for reads up to
-    // and including the NUL terminator.
-    let msg = unsafe { CStr::from_ptr(message) };
-    let msg_str = msg.to_string_lossy();
-    let result = STATE.with(|state| state.run_callback(|| S::log_message(&msg_str, syslog_type)));
-    drop(msg_str);
+    crate::zend::engine_callback(|| {
+        if message.is_null() {
+            return;
+        }
+        // SAFETY: PHP passes a NUL-terminated C string from `php_log_err_with_severity`.
+        // The pointer is non-null (checked above) and valid for reads up to
+        // and including the NUL terminator.
+        let msg = unsafe { CStr::from_ptr(message) };
+        let msg_str = msg.to_string_lossy();
+        let result =
+            STATE.with(|state| state.run_callback(|| S::log_message(&msg_str, syslog_type)));
+        drop(msg_str);
 
-    if let Err(CatchError::Bailout) = result {
-        // SAFETY: `msg_str` is dropped above, `result` holds
-        // `CatchError::Bailout`, which owns no heap data, and every other value
-        // in this frame is `Copy`, so the jump skips no destructor. `bailout`
-        // jumps to the `zend_try` that encloses the caller, as the bailout in
-        // `S::log_message` would have.
-        unsafe { bailout() }
-    }
+        if let Err(CatchError::Bailout) = result {
+            // SAFETY: `msg_str` is dropped above, `result` holds
+            // `CatchError::Bailout`, which owns no heap data, and every other value
+            // in this frame is `Copy`, so the jump skips no destructor. `bailout`
+            // jumps to the `zend_try` that encloses the caller, as the bailout in
+            // `S::log_message` would have.
+            unsafe { bailout() }
+        }
+    });
 }
 
 extern "C" fn trampoline_flush<S: Sapi>(_server_context: *mut c_void) {
-    with_server_context::<S, ()>((), |ctx| S::flush(ctx));
+    crate::zend::engine_callback(|| {
+        with_server_context::<S, ()>((), |ctx| S::flush(ctx));
+    });
 }
 
 extern "C" fn trampoline_send_headers<S: Sapi>(sapi_headers: *mut sapi_headers_struct) -> c_int {
-    let fallback = SendHeadersResult::SentSuccessfully.into_c_int();
-    let Some(sapi_headers) = NonNull::new(sapi_headers) else {
-        return fallback;
-    };
-    with_server_context::<S, c_int>(fallback, |ctx| {
-        // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
-        // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
-        // The pointer is non-null (checked above), aligned, and valid for the
-        // duration of this callback. `http_status_line` is null or a string that
-        // `sapi_header_op` allocated with `estrdup`. The snapshot copies the
-        // values, so no reference outlives the callback.
-        let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
-        S::send_headers(ctx, &headers).into_c_int()
+    crate::zend::engine_callback(|| {
+        let fallback = SendHeadersResult::SentSuccessfully.into_c_int();
+        let Some(sapi_headers) = NonNull::new(sapi_headers) else {
+            return fallback;
+        };
+        with_server_context::<S, c_int>(fallback, |ctx| {
+            // SAFETY: PHP passes a readable `sapi_headers_struct` from `sapi_send_headers`
+            // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
+            // The pointer is non-null (checked above), aligned, and valid for the
+            // duration of this callback. `http_status_line` is null or a string that
+            // `sapi_header_op` allocated with `estrdup`. The snapshot copies the
+            // values, so no reference outlives the callback.
+            let headers = unsafe { SapiHeaders::snapshot(sapi_headers) };
+            S::send_headers(ctx, &headers).into_c_int()
+        })
     })
 }
 
@@ -635,61 +648,69 @@ extern "C" fn trampoline_send_header<S: Sapi>(
     header: *mut sapi_header_struct,
     _server_context: *mut c_void,
 ) {
-    let Some(header) = NonNull::new(header) else {
-        with_server_context::<S, ()>((), |ctx| S::end_headers(ctx));
-        return;
-    };
-    // SAFETY: PHP passes a readable `sapi_header_struct` from `sapi_send_headers`
-    // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
-    // The pointer is non-null (checked above), aligned, and valid for the
-    // duration of this callback. If its nested header pointer is non-null,
-    // it is readable for `header_len` bytes. The snapshot copies the bytes,
-    // so no reference outlives the callback.
-    let header = unsafe { SapiHeader::snapshot(header) };
-    with_server_context::<S, ()>((), |ctx| S::send_header(ctx, &header));
+    crate::zend::engine_callback(|| {
+        let Some(header) = NonNull::new(header) else {
+            with_server_context::<S, ()>((), |ctx| S::end_headers(ctx));
+            return;
+        };
+        // SAFETY: PHP passes a readable `sapi_header_struct` from `sapi_send_headers`
+        // (https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L880-L911).
+        // The pointer is non-null (checked above), aligned, and valid for the
+        // duration of this callback. If its nested header pointer is non-null,
+        // it is readable for `header_len` bytes. The snapshot copies the bytes,
+        // so no reference outlives the callback.
+        let header = unsafe { SapiHeader::snapshot(header) };
+        with_server_context::<S, ()>((), |ctx| S::send_header(ctx, &header));
+    });
 }
 
 extern "C" fn trampoline_read_post<S: Sapi>(buffer: *mut c_char, length: usize) -> usize {
-    if buffer.is_null() || length == 0 {
-        return 0;
-    }
-    // SAFETY: `buffer` is non-null (checked above) and `u8` has alignment 1.
-    // PHP passes `length` writable bytes of one object, which may be
-    // uninitialized, and does not touch them during this call:
-    // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L247-L249
-    // https://github.com/php/php-src/blob/bd642b07292/main/rfc1867.c#L236-L238
-    // https://github.com/php/php-src/blob/bd642b07292/ext/standard/php_fopen_wrapper.c#L81
-    unsafe { buffer.cast::<u8>().write_bytes(0, length) };
-    // SAFETY: as above, and the write initialized the `length` bytes, which
-    // one object holds, so they are at most `isize::MAX`.
-    let buf = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
-    with_server_context::<S, usize>(0, |ctx| ctx.read_post(buf).min(length))
+    crate::zend::engine_callback(|| {
+        if buffer.is_null() || length == 0 {
+            return 0;
+        }
+        // SAFETY: `buffer` is non-null (checked above) and `u8` has alignment 1.
+        // PHP passes `length` writable bytes of one object, which may be
+        // uninitialized, and does not touch them during this call:
+        // https://github.com/php/php-src/blob/bd642b07292/main/SAPI.c#L247-L249
+        // https://github.com/php/php-src/blob/bd642b07292/main/rfc1867.c#L236-L238
+        // https://github.com/php/php-src/blob/bd642b07292/ext/standard/php_fopen_wrapper.c#L81
+        unsafe { buffer.cast::<u8>().write_bytes(0, length) };
+        // SAFETY: as above, and the write initialized the `length` bytes, which
+        // one object holds, so they are at most `isize::MAX`.
+        let buf = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), length) };
+        with_server_context::<S, usize>(0, |ctx| ctx.read_post(buf).min(length))
+    })
 }
 
 extern "C" fn trampoline_read_cookies<S: Sapi>() -> *mut c_char {
-    with_server_context::<S, *mut c_char>(ptr::null_mut(), |ctx| {
-        let Some(cookies) = ctx.read_cookies().and_then(|c| CString::new(c).ok()) else {
-            return ptr::null_mut();
-        };
-        let ptr = cookies.as_ptr().cast_mut();
-        STATE.with(|state| state.cookies.set(Some(cookies)));
-        ptr
+    crate::zend::engine_callback(|| {
+        with_server_context::<S, *mut c_char>(ptr::null_mut(), |ctx| {
+            let Some(cookies) = ctx.read_cookies().and_then(|c| CString::new(c).ok()) else {
+                return ptr::null_mut();
+            };
+            let ptr = cookies.as_ptr().cast_mut();
+            STATE.with(|state| state.cookies.set(Some(cookies)));
+            ptr
+        })
     })
 }
 
 extern "C" fn trampoline_register_server_variables<S: Sapi>(vars: *mut Zval) {
-    if vars.is_null() {
-        return;
-    }
-    // SAFETY: PHP passes the `track_vars_array` zval from
-    // `php_register_server_variables`
-    // (https://github.com/php/php-src/blob/bd642b07292/main/php_variables.c#L745-L751).
-    // The pointer is non-null (checked above), aligned, and valid for the
-    // duration of this callback. The registrar must not be used after the
-    // callback returns.
-    let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
-    with_server_context::<S, ()>((), |ctx| {
-        S::register_server_variables(ctx, &mut registrar);
+    crate::zend::engine_callback(|| {
+        if vars.is_null() {
+            return;
+        }
+        // SAFETY: PHP passes the `track_vars_array` zval from
+        // `php_register_server_variables`
+        // (https://github.com/php/php-src/blob/bd642b07292/main/php_variables.c#L745-L751).
+        // The pointer is non-null (checked above), aligned, and valid for the
+        // duration of this callback. The registrar must not be used after the
+        // callback returns.
+        let mut registrar = unsafe { ServerVarRegistrar::from_raw(vars) };
+        with_server_context::<S, ()>((), |ctx| {
+            S::register_server_variables(ctx, &mut registrar);
+        });
     });
 }
 

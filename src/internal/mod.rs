@@ -38,17 +38,19 @@ pub fn ext_php_rs_startup() {
 /// request) instead of the process aborting inside an `extern "C"` frame.
 #[must_use]
 pub fn startup_guard(func: impl FnOnce() -> crate::error::Result<()>) -> i32 {
-    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(func));
-    let failure = match outcome {
-        Ok(Ok(())) => return crate::ffi::ZEND_RESULT_CODE_SUCCESS,
-        Ok(Err(err)) => format!("module startup failed: {err}"),
-        Err(payload) => {
-            let message = crate::zend::panic_message(payload.as_ref());
-            format!("module startup panicked: {message}")
-        }
-    };
-    crate::error::php_error(&crate::flags::ErrorType::CoreWarning, &failure);
-    crate::ffi::ZEND_RESULT_CODE_FAILURE
+    crate::zend::engine_callback(|| {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(func));
+        let failure = match outcome {
+            Ok(Ok(())) => return crate::ffi::ZEND_RESULT_CODE_SUCCESS,
+            Ok(Err(err)) => format!("module startup failed: {err}"),
+            Err(payload) => {
+                let message = crate::zend::panic_message(payload.as_ref());
+                format!("module startup panicked: {message}")
+            }
+        };
+        crate::error::php_error(&crate::flags::ErrorType::CoreWarning, &failure);
+        crate::ffi::ZEND_RESULT_CODE_FAILURE
+    })
 }
 
 #[cfg(all(test, feature = "embed"))]

@@ -5,10 +5,12 @@ use crate::ffi::{
 };
 use crate::zend::ce;
 use std::any::Any;
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::{ManuallyDrop, MaybeUninit};
 use std::panic::{AssertUnwindSafe, UnwindSafe, catch_unwind, resume_unwind};
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Error returned when the engine did not run the closure to completion.
 #[derive(Debug, thiserror::Error)]
@@ -109,11 +111,55 @@ fn panic_exception(message: &str) -> PhpException {
     PhpException::new(format!("Rust panic: {message}"), 0, ce::error())
 }
 
+/// Bailouts that [`try_catch`] caught, on every thread. A callback reads it
+/// on entry and on exit: a static costs less than a thread-local there.
+static CAUGHT_BAILOUTS: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    /// `CAUGHT_BAILOUTS` after the last bailout that this thread caught.
+    static LAST_CAUGHT: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Runs the body of a callback that the engine calls, and resumes a bailout
+/// that the body caught with [`try_catch`].
+///
+/// A bailout skips the frames that put the state of the engine back: the VM
+/// stack pointers stay on the page of a frame that never returned. The engine
+/// code that called the callback must not go on, so the bailout continues to
+/// the enclosing `zend_try` once `body` has returned and dropped its values.
+/// <https://github.com/php/php-src/blob/d7edfa9140f/Zend/zend.c#L1278-L1293>
+///
+/// With no enclosing `zend_try`, as in MINIT, the engine would end the process:
+/// the bailout stays caught.
+pub(crate) fn engine_callback<R: Copy>(body: impl FnOnce() -> R) -> R {
+    // `Relaxed`: a thread reads its own increment back, and it compares the
+    // counter with `LAST_CAUGHT`, which only this thread writes.
+    let caught = CAUGHT_BAILOUTS.load(Ordering::Relaxed);
+    let result = body();
+    if CAUGHT_BAILOUTS.load(Ordering::Relaxed) != caught && LAST_CAUGHT.get() > caught {
+        // SAFETY: a request thread has executor globals.
+        let has_zend_try = unsafe {
+            !(*crate::ffi::ext_php_rs_executor_globals())
+                .bailout
+                .is_null()
+        };
+        if has_zend_try {
+            // SAFETY: `EG(bailout)` is the `jmp_buf` of a live `zend_try`. `body`
+            // was consumed by its call and `result` is `Copy`, so the jump skips
+            // no destructor of this frame, and the caller is an `extern "C"`
+            // callback that returns `result` to the engine at once.
+            unsafe { bailout() }
+        }
+    }
+    result
+}
+
 /// Runs the body of an `extern "C"` handler and keeps every Rust failure on the
 /// Rust side of the boundary.
 ///
 /// A bailout inside `func` drops the [`BailoutGuard`](crate::zend::BailoutGuard)s
-/// of this frame and is re-raised to the enclosing `zend_try`. A panic inside
+/// of this frame and is re-raised to the enclosing `zend_try`. A bailout that
+/// `func` caught with [`try_catch`] is re-raised when `func` returns. A panic inside
 /// `func` has already unwound and run the destructors of every frame inside the
 /// handler; it is reported to PHP as an `Error` exception whose message starts
 /// with `Rust panic: `, and the handler returns normally. An exception that was
@@ -128,13 +174,13 @@ fn panic_exception(message: &str) -> PhpException {
 /// it themselves, since a panic escaping an `extern "C"` function aborts the
 /// process.
 pub fn run_handler<F: FnOnce() + UnwindSafe>(func: F) {
-    match try_catch(func) {
+    engine_callback(|| match try_catch(func) {
         Ok(()) => {}
         Err(CatchError::Bailout) => unsafe { bailout() },
         Err(CatchError::Panic(message)) => panic_exception(&message).throw(),
         Err(CatchError::OutOfMemory) => out_of_memory_exception().throw(),
         Err(err @ CatchError::NullPanicPtr) => panic_exception(&err.to_string()).throw(),
-    }
+    });
 }
 
 /// Runs `func` under `catch_unwind` only, with no `zend_try`, and turns a panic
@@ -203,6 +249,11 @@ pub(crate) unsafe extern "C" fn panic_wrapper<R, F: FnOnce() -> R + UnwindSafe>(
 /// not resumed. Callers that want the panic to propagate call
 /// [`std::panic::resume_unwind`] with their own payload.
 ///
+/// Called from PHP, for example in a `#[php_function]`, the bailout is only
+/// delayed. Rust code continues after [`CatchError::Bailout`], and the bailout
+/// goes on when the function returns to the engine: PHP does not continue the
+/// script.
+///
 /// # Returns
 ///
 /// * The result of the function
@@ -255,6 +306,11 @@ fn do_try_catch<R, F: FnOnce() -> R + UnwindSafe>(func: F, first: bool) -> Resul
     };
 
     if has_bailout {
+        LAST_CAUGHT.set(
+            CAUGHT_BAILOUTS
+                .fetch_add(1, Ordering::Relaxed)
+                .wrapping_add(1),
+        );
         run_cleanups_above(depth);
         return Err(CatchError::Bailout);
     }
@@ -291,7 +347,7 @@ pub unsafe fn bailout() -> ! {
 #[cfg(feature = "embed")]
 #[cfg(test)]
 mod tests {
-    use super::CatchError;
+    use super::{CatchError, engine_callback};
     use crate::embed::Embed;
     use crate::zend::{BailoutGuard, bailout, try_catch};
     use std::sync::Arc;
@@ -371,6 +427,24 @@ mod tests {
                 assert!(false);
             }
         });
+    }
+
+    #[test]
+    fn engine_callback_resumes_a_caught_bailout() {
+        let returned = Embed::run(|| {
+            engine_callback(|| {
+                let caught: Result<(), _> = try_catch(|| unsafe { bailout() });
+                assert!(caught.is_err());
+            });
+            true
+        });
+        assert!(!returned);
+    }
+
+    #[test]
+    fn engine_callback_returns_without_a_caught_bailout() {
+        let value = Embed::run(|| engine_callback(|| 5));
+        assert_eq!(value, 5);
     }
 
     #[test]

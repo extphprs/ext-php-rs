@@ -152,121 +152,123 @@ unsafe extern "C" fn call_handler<F>(
 where
     F: for<'a> FnMut(&'a [u8], OutputOp) -> Cow<'a, [u8]> + 'static,
 {
-    // SAFETY: the engine passes `&handler->opaq`, which `start_output_handler`
-    // set to a live `Slot<F>`.
-    let slot = unsafe { *handler_context }.cast::<Slot<F>>();
-    // SAFETY: while the slot is `Running`, `drop_state` marks it `Freed`
-    // instead of freeing it, so it outlives this call.
-    let mut func = match unsafe { mem::replace(&mut *slot, Slot::Running) } {
-        Slot::Idle(func) => func,
-        other => {
-            // SAFETY: see above.
-            unsafe { *slot = other };
-            return ZEND_RESULT_CODE_FAILURE;
-        }
-    };
-
-    // SAFETY: `handler_context` points at the `opaq` field of a live handler,
-    // and the engine fed `in_` with that handler's buffer. Detaching the
-    // buffer sends output written by `func` to a fresh one, so `input` stays
-    // valid and unchanged.
-    let (handler, buffer, op) = unsafe {
-        let handler = handler_context
-            .byte_sub(mem::offset_of!(php_output_handler, opaq))
-            .cast::<php_output_handler>();
-        let buffer = ptr::replace(&raw mut (*handler).buffer, mem::zeroed());
-        let op = OutputOp::from_bits_truncate((*output_context).op.cast_unsigned());
-        (handler, buffer, op)
-    };
-    let input = if buffer.used == 0 {
-        &[][..]
-    } else {
-        // SAFETY: the detached buffer holds `used` bytes and only this call
-        // can reach it.
-        unsafe { slice::from_raw_parts(buffer.data.cast::<u8>(), buffer.used) }
-    };
-
-    let result = try_catch(AssertUnwindSafe(|| {
-        let output = func(input, op);
-        if output.is_empty() {
-            Output::Empty
-        } else if matches!(output, Cow::Borrowed(bytes) if bytes.as_ptr() == input.as_ptr()) {
-            Output::Input(output.len())
-        } else {
-            Output::Copied(emalloc_copy(&output), output.len())
-        }
-    }));
-
-    // SAFETY: the slot is live, see above.
-    if matches!(unsafe { &*slot }, Slot::Freed) {
-        // SAFETY: the engine freed the handler on a fatal error that `func`
-        // swallowed with `try_catch`, so the slot and the buffers are only
-        // ours. The fatal error is raised again, as the engine expects.
-        unsafe {
-            drop(Box::from_raw(slot));
-            free_buffer(buffer);
-            if let Ok(Output::Copied(data, _)) = result {
-                efree(data);
+    crate::zend::engine_callback(|| {
+        // SAFETY: the engine passes `&handler->opaq`, which `start_output_handler`
+        // set to a live `Slot<F>`.
+        let slot = unsafe { *handler_context }.cast::<Slot<F>>();
+        // SAFETY: while the slot is `Running`, `drop_state` marks it `Freed`
+        // instead of freeing it, so it outlives this call.
+        let mut func = match unsafe { mem::replace(&mut *slot, Slot::Running) } {
+            Slot::Idle(func) => func,
+            other => {
+                // SAFETY: see above.
+                unsafe { *slot = other };
+                return ZEND_RESULT_CODE_FAILURE;
             }
-        }
-        if matches!(result, Err(CatchError::Bailout)) {
-            mem::forget(func);
-        } else {
-            drop(func);
-        }
-        // SAFETY: re-raises the fatal error to the enclosing `zend_try`.
-        unsafe { bailout() }
-    }
+        };
 
-    // SAFETY: the handler is live as the slot is not `Freed`. It gets its
-    // buffer back, and the engine drops what `func` wrote meanwhile.
-    let written = unsafe { ptr::replace(&raw mut (*handler).buffer, buffer) };
-    let output = match result {
-        Ok(output) => output,
-        Err(error) => {
-            // SAFETY: `written` came from the engine and nothing else points
-            // at it.
-            unsafe { free_buffer(written) };
-            if let CatchError::Bailout = error {
-                mem::forget(func);
-                // SAFETY: the slot is live. Re-raises the bailout to the
-                // enclosing `zend_try`.
-                unsafe {
-                    *slot = Slot::Poisoned;
-                    bailout()
+        // SAFETY: `handler_context` points at the `opaq` field of a live handler,
+        // and the engine fed `in_` with that handler's buffer. Detaching the
+        // buffer sends output written by `func` to a fresh one, so `input` stays
+        // valid and unchanged.
+        let (handler, buffer, op) = unsafe {
+            let handler = handler_context
+                .byte_sub(mem::offset_of!(php_output_handler, opaq))
+                .cast::<php_output_handler>();
+            let buffer = ptr::replace(&raw mut (*handler).buffer, mem::zeroed());
+            let op = OutputOp::from_bits_truncate((*output_context).op.cast_unsigned());
+            (handler, buffer, op)
+        };
+        let input = if buffer.used == 0 {
+            &[][..]
+        } else {
+            // SAFETY: the detached buffer holds `used` bytes and only this call
+            // can reach it.
+            unsafe { slice::from_raw_parts(buffer.data.cast::<u8>(), buffer.used) }
+        };
+
+        let result = try_catch(AssertUnwindSafe(|| {
+            let output = func(input, op);
+            if output.is_empty() {
+                Output::Empty
+            } else if matches!(output, Cow::Borrowed(bytes) if bytes.as_ptr() == input.as_ptr()) {
+                Output::Input(output.len())
+            } else {
+                Output::Copied(emalloc_copy(&output), output.len())
+            }
+        }));
+
+        // SAFETY: the slot is live, see above.
+        if matches!(unsafe { &*slot }, Slot::Freed) {
+            // SAFETY: the engine freed the handler on a fatal error that `func`
+            // swallowed with `try_catch`, so the slot and the buffers are only
+            // ours. The fatal error is raised again, as the engine expects.
+            unsafe {
+                drop(Box::from_raw(slot));
+                free_buffer(buffer);
+                if let Ok(Output::Copied(data, _)) = result {
+                    efree(data);
                 }
             }
-            // SAFETY: the slot is live.
-            unsafe { *slot = Slot::Idle(func) };
-            return ZEND_RESULT_CODE_FAILURE;
+            if matches!(result, Err(CatchError::Bailout)) {
+                mem::forget(func);
+            } else {
+                drop(func);
+            }
+            // SAFETY: re-raises the fatal error to the enclosing `zend_try`.
+            unsafe { bailout() }
         }
-    };
-    // SAFETY: the slot is live.
-    unsafe { *slot = Slot::Idle(func) };
 
-    // SAFETY: the engine owns `out` with `free` set, so no later write to the
-    // handler, even from a header callback that runs the handler again, can
-    // change or free what it points at.
-    unsafe {
-        let context = &mut *output_context;
-        match output {
-            Output::Empty => free_buffer(written),
-            Output::Copied(data, len) => {
-                free_buffer(written);
-                give_to_engine(&mut context.out, data, len, len);
+        // SAFETY: the handler is live as the slot is not `Freed`. It gets its
+        // buffer back, and the engine drops what `func` wrote meanwhile.
+        let written = unsafe { ptr::replace(&raw mut (*handler).buffer, buffer) };
+        let output = match result {
+            Ok(output) => output,
+            Err(error) => {
+                // SAFETY: `written` came from the engine and nothing else points
+                // at it.
+                unsafe { free_buffer(written) };
+                if let CatchError::Bailout = error {
+                    mem::forget(func);
+                    // SAFETY: the slot is live. Re-raises the bailout to the
+                    // enclosing `zend_try`.
+                    unsafe {
+                        *slot = Slot::Poisoned;
+                        bailout()
+                    }
+                }
+                // SAFETY: the slot is live.
+                unsafe { *slot = Slot::Idle(func) };
+                return ZEND_RESULT_CODE_FAILURE;
             }
-            Output::Input(len) => {
-                (*handler).buffer = if written.data.is_null() {
-                    new_buffer()
-                } else {
-                    php_output_buffer { used: 0, ..written }
-                };
-                context.in_ = mem::zeroed();
-                give_to_engine(&mut context.out, buffer.data.cast(), len, buffer.size);
+        };
+        // SAFETY: the slot is live.
+        unsafe { *slot = Slot::Idle(func) };
+
+        // SAFETY: the engine owns `out` with `free` set, so no later write to the
+        // handler, even from a header callback that runs the handler again, can
+        // change or free what it points at.
+        unsafe {
+            let context = &mut *output_context;
+            match output {
+                Output::Empty => free_buffer(written),
+                Output::Copied(data, len) => {
+                    free_buffer(written);
+                    give_to_engine(&mut context.out, data, len, len);
+                }
+                Output::Input(len) => {
+                    (*handler).buffer = if written.data.is_null() {
+                        new_buffer()
+                    } else {
+                        php_output_buffer { used: 0, ..written }
+                    };
+                    context.in_ = mem::zeroed();
+                    give_to_engine(&mut context.out, buffer.data.cast(), len, buffer.size);
+                }
             }
         }
-    }
-    ZEND_RESULT_CODE_SUCCESS
+        ZEND_RESULT_CODE_SUCCESS
+    })
 }
 
 fn emalloc_copy(bytes: &[u8]) -> *mut u8 {
@@ -307,17 +309,19 @@ unsafe fn give_to_engine(out: &mut php_output_buffer, data: *mut u8, used: usize
 }
 
 unsafe extern "C" fn drop_state<F>(state: *mut c_void) {
-    let slot = state.cast::<Slot<F>>();
-    // SAFETY: `state` is the box leaked by `start_output_handler`. The engine
-    // calls this once, when it frees the handler. A running `call_handler`
-    // owns the box until it returns.
-    unsafe {
-        if matches!(*slot, Slot::Running) {
-            *slot = Slot::Freed;
-        } else {
-            drop(Box::from_raw(slot));
+    crate::zend::engine_callback(|| {
+        let slot = state.cast::<Slot<F>>();
+        // SAFETY: `state` is the box leaked by `start_output_handler`. The engine
+        // calls this once, when it frees the handler. A running `call_handler`
+        // owns the box until it returns.
+        unsafe {
+            if matches!(*slot, Slot::Running) {
+                *slot = Slot::Freed;
+            } else {
+                drop(Box::from_raw(slot));
+            }
         }
-    }
+    });
 }
 
 #[cfg(all(test, feature = "embed"))]

@@ -13,7 +13,9 @@
 //!    `BailoutGuard` are still dropped by the `try_catch` of the exported handler; plain
 //!    values are leaked.
 
+use ext_php_rs::php_eval;
 use ext_php_rs::prelude::*;
+use ext_php_rs::zend::try_catch;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Static counter to track how many times the destructor was called.
@@ -152,8 +154,54 @@ pub fn bailout_test_deep_nested(callback: ext_php_rs::types::ZendCallable) {
     level2();
 }
 
+fn catch_a_bailout() {
+    let _tracker = DropTracker::new(1);
+    let caught: Result<(), _> = try_catch(|| unsafe { ext_php_rs::zend::bailout() });
+    assert!(caught.is_err());
+}
+
+#[php_function]
+pub fn bailout_test_caught() {
+    catch_a_bailout();
+}
+
+#[php_function]
+pub fn bailout_test_caught_in_eval() -> bool {
+    let _tracker = DropTracker::new(1);
+    php_eval::execute("<?php trigger_error('fatal', E_USER_ERROR);").is_err()
+}
+
+#[php_class]
+pub struct BailoutCatcher {
+    catch_in_drop: bool,
+}
+
+#[php_impl]
+impl BailoutCatcher {
+    pub fn __construct(catch_in_drop: bool) -> Self {
+        Self { catch_in_drop }
+    }
+
+    #[php(getter)]
+    pub fn get_value(&self) -> bool {
+        catch_a_bailout();
+        self.catch_in_drop
+    }
+}
+
+impl Drop for BailoutCatcher {
+    fn drop(&mut self) {
+        if self.catch_in_drop {
+            catch_a_bailout();
+        }
+    }
+}
+
 pub fn build_module(builder: ModuleBuilder) -> ModuleBuilder {
     builder
+        .class::<BailoutCatcher>()
+        .function(wrap_function!(bailout_test_caught))
+        .function(wrap_function!(bailout_test_caught_in_eval))
         .function(wrap_function!(bailout_test_reset))
         .function(wrap_function!(bailout_test_get_counter))
         .function(wrap_function!(bailout_test_with_callback))
@@ -192,5 +240,43 @@ mod tests {
         assert!(crate::integration::test::run_php(
             "bailout/bailout_outer_survives.php"
         ));
+    }
+
+    #[test]
+    fn caught_bailout_resumes_when_a_function_returns() {
+        assert!(crate::integration::test::run_php(
+            "bailout/bailout_caught.php"
+        ));
+    }
+
+    #[test]
+    fn caught_bailout_resumes_when_a_getter_returns() {
+        assert!(crate::integration::test::run_php(
+            "bailout/bailout_caught_getter.php"
+        ));
+    }
+
+    #[test]
+    fn caught_bailout_resumes_when_drop_returns() {
+        assert!(crate::integration::test::run_php(
+            "bailout/bailout_caught_drop.php"
+        ));
+    }
+
+    #[test]
+    fn caught_bailout_resumes_in_a_fiber() {
+        assert!(crate::integration::test::run_php(
+            "bailout/bailout_caught_fiber.php"
+        ));
+    }
+
+    #[test]
+    fn fatal_error_of_embedded_code_ends_the_script() {
+        let output = crate::integration::test::run_php_output("bailout/bailout_caught_eval.php");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        assert_eq!(output.status.code(), Some(255), "{stderr}");
+        assert!(stderr.contains("1 destructor ran"), "{stderr}");
+        assert!(!stderr.contains("unreachable"), "{stderr}");
     }
 }
